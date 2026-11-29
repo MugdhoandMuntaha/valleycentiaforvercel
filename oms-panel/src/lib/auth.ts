@@ -76,61 +76,68 @@ export const authOptions: AuthOptions = {
         error: '/auth',
     },
 
-    cookies: {
-        sessionToken: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.session-token`,
-            options: {
-                httpOnly: true,
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+    cookies: (() => {
+        const useSharedAdminCookie = process.env.NEXTAUTH_COOKIE_PREFIX === 'vc-admin';
+        const isHttps = Boolean(process.env.NEXTAUTH_URL?.startsWith('https://'));
+        const secPrefix = isHttps ? '__Secure-' : '';
+        const hostPrefix = isHttps ? '__Host-' : '';
+        const cookieDomainPrefix = useSharedAdminCookie ? 'vc-admin' : 'vc-oms';
+        return {
+            sessionToken: {
+                name: `${secPrefix}${useSharedAdminCookie ? 'vc-admin.session-token' : 'vc-oms.session-token'}`,
+                options: {
+                    httpOnly: true,
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-        callbackUrl: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.callback-url`,
-            options: {
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            callbackUrl: {
+                name: `${secPrefix}${cookieDomainPrefix}.callback-url`,
+                options: {
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-        csrfToken: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Host-' : ''}vc-oms.csrf-token`,
-            options: {
-                httpOnly: true,
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            csrfToken: {
+                name: `${hostPrefix}${useSharedAdminCookie ? 'vc-admin.csrf-token' : 'vc-oms.csrf-token'}`,
+                options: {
+                    httpOnly: true,
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-        pkceCodeVerifier: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.pkce.code_verifier`,
-            options: {
-                httpOnly: true,
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            pkceCodeVerifier: {
+                name: `${secPrefix}${cookieDomainPrefix}.pkce.code_verifier`,
+                options: {
+                    httpOnly: true,
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-        state: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.state`,
-            options: {
-                httpOnly: true,
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            state: {
+                name: `${secPrefix}${cookieDomainPrefix}.state`,
+                options: {
+                    httpOnly: true,
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-        nonce: {
-            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.nonce`,
-            options: {
-                httpOnly: true,
-                sameSite: 'lax',
-                path: '/',
-                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            nonce: {
+                name: `${secPrefix}${cookieDomainPrefix}.nonce`,
+                options: {
+                    httpOnly: true,
+                    sameSite: 'lax' as const,
+                    path: '/',
+                    secure: isHttps,
+                },
             },
-        },
-    },
+        };
+    })(),
 
     callbacks: {
         async signIn({ user, account }) {
