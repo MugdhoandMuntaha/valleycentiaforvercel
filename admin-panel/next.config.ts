@@ -25,9 +25,13 @@ if (process.env.NODE_ENV === 'development') {
 }
 
 const nextConfig: NextConfig = {
-  turbopack: {
-    root: path.resolve(__dirname),
-  },
+  ...(!process.env.VERCEL
+    ? {
+        turbopack: {
+          root: path.resolve(__dirname),
+        },
+      }
+    : {}),
   images: {
     unoptimized: true,
     remotePatterns: [

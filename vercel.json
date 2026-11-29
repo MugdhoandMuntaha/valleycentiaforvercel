@@ -152,6 +152,78 @@
       }
     },
     {
+      "source": "/api/admin/(.*)",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/session",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/csrf",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/providers",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/signin",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/signin/(.*)",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/signout",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/callback/(.*)",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/error",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/_log",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/api/auth/register",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
+      "source": "/auth",
+      "destination": {
+        "service": "admin-panel"
+      }
+    },
+    {
       "source": "/admin/(.*)",
       "destination": {
         "service": "admin-panel"
