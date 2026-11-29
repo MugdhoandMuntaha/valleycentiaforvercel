@@ -3,6 +3,7 @@
 import { useState, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { Search, ShoppingBag, ArrowRight, Star, ChevronLeft, ChevronRight, TrendingUp, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart } from '@/lib/CartContext';
@@ -16,6 +17,7 @@ interface SearchBarProps {
 }
 
 export default function SearchBar({ allProducts }: SearchBarProps) {
+    const router = useRouter();
     const [searchFocused, setSearchFocused] = useState(false);
     const searchWrapperRef = useRef<HTMLDivElement>(null);
     const recScrollRef = useRef<HTMLDivElement>(null);
@@ -50,6 +52,15 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
         resetSearch();
     };
 
+    const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        const trimmed = searchQuery.trim();
+        if (!trimmed) return;
+        setSearchFocused(false);
+        resetSearch();
+        router.push(`/shop?q=${encodeURIComponent(trimmed)}`);
+    };
+
     return (
         <div
             ref={searchWrapperRef}
@@ -60,7 +71,9 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
             }}
         >
             {/* Search Input */}
-            <div
+            <form
+                role="search"
+                onSubmit={handleSearchSubmit}
                 onClick={() => setSearchFocused(true)}
                 style={{
                     display: 'flex',
@@ -72,12 +85,23 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
                     height: '34px',
                     width: '280px',
                     transition: 'border-color 0.2s ease',
+                    margin: 0,
                 }}
             >
                 <Search size={14} style={{ color: '#888', flexShrink: 0 }} />
                 <input
-                    type="text"
+                    type="search"
+                    name="q"
+                    id="desktop-site-search"
                     placeholder="Search..."
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onFocus={() => setSearchFocused(true)}
@@ -92,7 +116,7 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
                         fontFamily: "'Inter', sans-serif",
                     }}
                 />
-            </div>
+            </form>
 
             {/* Search Dropdown */}
             <AnimatePresence>
@@ -288,7 +312,7 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
                                                             }}>
                                                                 ৳{product.price}
                                                             </span>
-                                                            {product.originalPrice > 0 && (
+                                                            {product.originalPrice > product.price && (
                                                                 <span style={{
                                                                     fontFamily: "'Inter', sans-serif",
                                                                     fontSize: '13px',
@@ -312,51 +336,61 @@ export default function SearchBar({ allProducts }: SearchBarProps) {
                                                         </div>
 
                                                         {/* ADD TO CART button */}
-                                                        <button
-                                                            onClick={(e) => {
-                                                                e.preventDefault();
-                                                                e.stopPropagation();
-                                                                addToCart({
-                                                                    id: String(product.id),
-                                                                    slug: product.href.replace('/product/', ''),
-                                                                    name: product.name,
-                                                                    image: product.image,
-                                                                    price: product.price,
-                                                                    originalPrice: product.originalPrice,
-                                                                });
-                                                            }}
-                                                            style={{
-                                                                width: '100%',
-                                                                display: 'flex',
-                                                                alignItems: 'center',
-                                                                justifyContent: 'center',
-                                                                gap: '8px',
-                                                                background: '#f5c518',
-                                                                color: '#1a1a1a',
-                                                                border: 'none',
-                                                                borderRadius: '8px',
-                                                                padding: '10px 0',
-                                                                fontSize: '13px',
-                                                                fontWeight: 700,
-                                                                fontFamily: "'Inter', sans-serif",
-                                                                cursor: 'pointer',
-                                                                transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
-                                                                letterSpacing: '0.5px',
-                                                            }}
-                                                            onMouseEnter={(e) => {
-                                                                e.currentTarget.style.background = '#e6b800';
-                                                                e.currentTarget.style.transform = 'translateY(-2px) scale(1.02)';
-                                                                e.currentTarget.style.boxShadow = '0 4px 14px rgba(245, 197, 24, 0.4)';
-                                                            }}
-                                                            onMouseLeave={(e) => {
-                                                                e.currentTarget.style.background = '#f5c518';
-                                                                e.currentTarget.style.transform = 'translateY(0) scale(1)';
-                                                                e.currentTarget.style.boxShadow = 'none';
-                                                            }}
-                                                        >
-                                                            <ShoppingBag size={14} />
-                                                            ADD TO CART
-                                                        </button>
+                                                        {(() => {
+                                                            const isOut = product.inStock === false || (product.stockQuantity !== undefined && product.stockQuantity <= 0);
+                                                            return (
+                                                                <button
+                                                                    disabled={isOut}
+                                                                    onClick={(e) => {
+                                                                        e.preventDefault();
+                                                                        e.stopPropagation();
+                                                                        if (isOut) return;
+                                                                        addToCart({
+                                                                            id: String(product.id),
+                                                                            slug: product.href.replace('/product/', ''),
+                                                                            name: product.name,
+                                                                            image: product.image,
+                                                                            price: product.price,
+                                                                            originalPrice: product.originalPrice,
+                                                                            stockQuantity: product.stockQuantity,
+                                                                        });
+                                                                    }}
+                                                                    style={{
+                                                                        width: '100%',
+                                                                        display: 'flex',
+                                                                        alignItems: 'center',
+                                                                        justifyContent: 'center',
+                                                                        gap: '8px',
+                                                                        background: isOut ? '#e0e0e0' : '#f5c518',
+                                                                        color: isOut ? '#888' : '#1a1a1a',
+                                                                        border: 'none',
+                                                                        borderRadius: '8px',
+                                                                        padding: '10px 0',
+                                                                        fontSize: '13px',
+                                                                        fontWeight: 700,
+                                                                        fontFamily: "'Inter', sans-serif",
+                                                                        cursor: isOut ? 'not-allowed' : 'pointer',
+                                                                        transition: 'all 0.25s cubic-bezier(0.4, 0, 0.2, 1)',
+                                                                        letterSpacing: '0.5px',
+                                                                    }}
+                                                                    onMouseEnter={(e) => {
+                                                                        if (isOut) return;
+                                                                        e.currentTarget.style.background = '#e6b800';
+                                                                        e.currentTarget.style.transform = 'translateY(-2px) scale(1.02)';
+                                                                        e.currentTarget.style.boxShadow = '0 4px 14px rgba(245, 197, 24, 0.4)';
+                                                                    }}
+                                                                    onMouseLeave={(e) => {
+                                                                        if (isOut) return;
+                                                                        e.currentTarget.style.background = '#f5c518';
+                                                                        e.currentTarget.style.transform = 'translateY(0) scale(1)';
+                                                                        e.currentTarget.style.boxShadow = 'none';
+                                                                    }}
+                                                                >
+                                                                    <ShoppingBag size={14} />
+                                                                    {isOut ? 'OUT OF STOCK' : 'ADD TO CART'}
+                                                                </button>
+                                                            );
+                                                        })()}
                                                     </div>
                                                 </Link>
                                             ))}

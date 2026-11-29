@@ -1,10 +1,15 @@
 'use client';
 
+import { useEffect } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { XCircle, RefreshCw, ArrowLeft } from 'lucide-react';
+import { consumePostPaymentCleanup } from '@/lib/checkoutSession';
 
 export default function CheckoutFailPage() {
+    useEffect(() => {
+        consumePostPaymentCleanup();
+    }, []);
     return (
         <div style={{ minHeight: '80vh', background: '#f8f8f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Inter', sans-serif" }}>
             <motion.div

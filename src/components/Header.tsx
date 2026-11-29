@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Menu, X } from 'lucide-react';
-import { getProductCards, getNavLinks, getSiteSetting } from '@/lib/db/queries';
+import { getSearchCatalogIndex, getNavLinks, getNavigationState, getSiteSetting } from '@/lib/db/queries';
 import type { NavLinkItem } from '@/lib/db/queries';
 import type { SearchProduct } from '@/hooks/useSearch';
 import AnnouncementBar from '@/components/header/AnnouncementBar';
@@ -16,7 +16,7 @@ import MobileMenu from '@/components/header/MobileMenu';
 import type { NavLink } from '@/components/header/constants';
 
 /** Convert DB nav links to the NavLink shape used by the header */
-function toNavLinks(items: NavLinkItem[]): NavLink[] {
+export function toNavLinks(items: NavLinkItem[]): NavLink[] {
     return items.map(item => ({
         name: item.label,
         href: item.href,
@@ -32,35 +32,128 @@ export default function Header() {
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
     const [allProducts, setAllProducts] = useState<SearchProduct[]>([]);
     const [navLinks, setNavLinks] = useState<NavLink[]>([]);
+    const [navEnabled, setNavEnabled] = useState(true);
+    const [navLoading, setNavLoading] = useState(true);
+    const [navError, setNavError] = useState(false);
     const [headerSettings, setHeaderSettings] = useState<{ show_announcement: boolean; announcement_text: string }>({
         show_announcement: false,
-        announcement_text: 'Free shipping on orders above ৳499',
+        announcement_text: 'Free shipping on orders above ৳999',
     });
 
+    const hamburgerRef = useRef<HTMLButtonElement>(null);
+    const lastToggleRef = useRef<number>(0);
+    const retryCountRef = useRef(0);
+    const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const fetchNavDataRef = useRef<(isRetry?: boolean) => Promise<void>>(async () => {});
+
+    const fetchNavData = useCallback(async (isRetry = false) => {
+        if (!isRetry) setNavLoading(true);
+        try {
+            const state = await getNavigationState();
+            setNavEnabled(state.enabled);
+            const mapped = toNavLinks(state.items || []);
+            setNavLinks(mapped);
+            setNavError(false);
+            retryCountRef.current = 0;
+        } catch (err) {
+            console.warn('[Header] Failed to fetch nav links:', err);
+            setNavError(true);
+            // Silent background retry with exponential backoff (up to 2 retries)
+            if (retryCountRef.current < 2) {
+                const delay = Math.pow(2, retryCountRef.current) * 1000;
+                retryCountRef.current += 1;
+                if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+                retryTimeoutRef.current = setTimeout(() => {
+                    void fetchNavDataRef.current(true);
+                }, delay);
+            }
+        } finally {
+            setNavLoading(false);
+        }
+    }, []);
+
     useEffect(() => {
-        getProductCards().then(cards => {
-            setAllProducts(cards.map(p => ({
-                id: String(p.id),
-                name: p.name,
-                image: p.primary_image_url || '/no-image.svg',
-                rating: Number(p.rating_avg) || 0,
-                reviewCount: p.review_count || 0,
-                price: Math.ceil(Number(p.base_price)),
-                originalPrice: Math.ceil(Number(p.compare_at_price) || 0),
-                discountPercent: Number(p.discount_percent) || 0,
-                href: `/product/${p.slug}`,
-                category: p.category_name || '',
-                tags: [...(p.tags || []), ...(p.concerns || [])],
-            })));
-        });
+        fetchNavDataRef.current = fetchNavData;
+    }, [fetchNavData]);
 
-        getNavLinks().then(items => {
-            setNavLinks(toNavLinks(items));
-        });
+    const handleRetryNavLinks = useCallback(() => {
+        void fetchNavData(false);
+    }, [fetchNavData]);
 
-        getSiteSetting('header_settings').then(val => {
-            if (val) setHeaderSettings(val as any);
-        });
+    useEffect(() => {
+        let idleHandle: number | null = null;
+        let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+        const loadSearchIndex = () => {
+            getSearchCatalogIndex()
+                .then((items) => {
+                    setAllProducts(items);
+                })
+                .catch(() => {});
+        };
+
+        if (typeof window !== 'undefined' && typeof (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback === 'function') {
+            idleHandle = (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback(loadSearchIndex, { timeout: 600 });
+        } else {
+            fallbackTimer = setTimeout(loadSearchIndex, 150);
+        }
+
+        void fetchNavData(false);
+
+        getSiteSetting('header_settings')
+            .then(val => {
+                if (val && typeof val === 'object') {
+                    setHeaderSettings(val as { show_announcement: boolean; announcement_text: string });
+                }
+            })
+            .catch(() => {});
+
+        return () => {
+            if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
+            if (idleHandle !== null && typeof window !== 'undefined' && typeof (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback === 'function') {
+                (window as Window & { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(idleHandle);
+            }
+            if (fallbackTimer !== null) clearTimeout(fallbackTimer);
+        };
+    }, [fetchNavData]);
+
+    // When drawer opens, if previous fetch had failed, retry quietly in background
+    useEffect(() => {
+        if (mobileMenuOpen && navError && navLinks.length === 0) {
+            void fetchNavData(true);
+        }
+    }, [mobileMenuOpen, navError, navLinks.length, fetchNavData]);
+
+    // Close mobile drawer automatically if viewport is resized to desktop (> 768px)
+    useEffect(() => {
+        if (!mobileMenuOpen || typeof window === 'undefined') return;
+        const mq = window.matchMedia('(min-width: 769px)');
+        const handleChange = (e: MediaQueryListEvent | MediaQueryList) => {
+            if (e.matches) {
+                setMobileMenuOpen(false);
+            }
+        };
+        if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', handleChange);
+            return () => mq.removeEventListener('change', handleChange);
+        }
+        mq.addListener(handleChange);
+        return () => mq.removeListener(handleChange);
+    }, [mobileMenuOpen]);
+
+    const handleHamburgerToggle = useCallback(() => {
+        if (typeof window !== 'undefined' && window.matchMedia('(min-width: 769px)').matches) {
+            setMobileMenuOpen(false);
+            return;
+        }
+        const now = Date.now();
+        if (now - lastToggleRef.current < 220) return;
+        lastToggleRef.current = now;
+        setMobileMenuOpen(prev => !prev);
+    }, []);
+
+    const handleCloseMobileMenu = useCallback(() => {
+        setMobileMenuOpen(false);
     }, []);
 
     const headerRef = useRef<HTMLElement>(null);
@@ -87,8 +180,6 @@ export default function Header() {
             window.removeEventListener('resize', updateHeight);
         };
     }, [headerSettings.show_announcement]);
-
-    const hasNavLinks = Boolean(navLinks && navLinks.length > 0);
 
     return (
         <>
@@ -126,25 +217,32 @@ export default function Header() {
                         gap: '24px',
                     }}
                 >
-                    {/* Mobile Hamburger — left side (only if navigations exist) */}
-                    {hasNavLinks && (
-                        <button
-                            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                            className="mobile-menu-btn"
-                            style={{
-                                background: 'none',
-                                border: 'none',
-                                color: '#ffffff',
-                                cursor: 'pointer',
-                                padding: '8px',
-                                display: 'none',
-                                flexShrink: 0,
-                            }}
-                            aria-label="Menu"
-                        >
-                            {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
-                        </button>
-                    )}
+                    {/* Mobile Hamburger — left side, minimum 44x44px tap target */}
+                    <button
+                        ref={hamburgerRef}
+                        type="button"
+                        onClick={handleHamburgerToggle}
+                        className="mobile-menu-btn"
+                        style={{
+                            background: 'none',
+                            border: 'none',
+                            color: '#ffffff',
+                            cursor: 'pointer',
+                            width: '44px',
+                            height: '44px',
+                            padding: '10px',
+                            borderRadius: '8px',
+                            display: 'none',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                        }}
+                        aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
+                        aria-expanded={mobileMenuOpen}
+                        aria-controls="mobile-menu-drawer"
+                    >
+                        {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+                    </button>
 
                     {/* Logo (left side, shifted 14px to the right) */}
                     <HeaderLogo style={{ marginLeft: '14px' }} />
@@ -166,7 +264,7 @@ export default function Header() {
                 <MobileSearchBar allProducts={allProducts} />
 
                 {/* ===== ROW 3: Navigation Bar ===== */}
-                <DesktopNav navLinks={navLinks} />
+                <DesktopNav navLinks={navEnabled ? navLinks : []} />
             </header>
 
             {/* ===== Preserves layout flow so body starts directly under fixed header ===== */}
@@ -181,14 +279,15 @@ export default function Header() {
             />
 
             {/* ===== Mobile Menu Drawer ===== */}
-            {hasNavLinks && (
-                <MobileMenu
-                    isOpen={mobileMenuOpen}
-                    onClose={() => setMobileMenuOpen(false)}
-                    navLinks={navLinks}
-                    allProducts={allProducts}
-                />
-            )}
+            <MobileMenu
+                isOpen={mobileMenuOpen}
+                onClose={handleCloseMobileMenu}
+                navLinks={navEnabled ? navLinks : []}
+                navEnabled={navEnabled}
+                navLoading={navLoading}
+                allProducts={allProducts}
+                triggerRef={hamburgerRef}
+            />
         </>
     );
 }

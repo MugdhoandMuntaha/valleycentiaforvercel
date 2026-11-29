@@ -1,16 +1,21 @@
 'use client';
 
-import React, { useEffect, useState, use } from 'react';
+import React, { useCallback, useEffect, useState, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
     ArrowLeft, Loader2, CheckCircle2, AlertCircle, Clock, Truck, ShieldAlert,
-    User, Calendar, CreditCard, MapPin, Tag, Edit3, Send, Check, AlertTriangle, Printer
+    User, Calendar, CreditCard, MapPin, Tag, Edit3, Send, Check, AlertTriangle, Printer,
+    ExternalLink, RefreshCw, ChevronDown, ChevronUp, Copy, MessageSquare, Bell
 } from 'lucide-react';
 import {
     getAdminOrderById, updateOrderStatus, updateOrderPaymentStatus,
-    updateOrderTracking, AdminOrderDetail
+    updateOrderTracking, AdminOrderDetail, getCourierEventsForOrder,
+    bookCourier, syncCourierStatus, AdminCourierEventItem,
+    getOrderNotificationLogs, resendOrderNotification, NotificationLogDto,
+    recordOrderActivity
 } from '@/lib/db/omsQueries';
+import { VALID_ORDER_TRANSITIONS } from '@/lib/constants/orderTransitions';
 
 export default function AdminOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = use(params);
@@ -29,13 +34,40 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
     const [trackingUrl, setTrackingUrl] = useState('');
     const [estimatedDelivery, setEstimatedDelivery] = useState('');
 
+    // Courier logistics states
+    const [courierEvents, setCourierEvents] = useState<AdminCourierEventItem[]>([]);
+    const [showEvents, setShowEvents] = useState(false);
+    const [syncingCourier, setSyncingCourier] = useState(false);
+    const [bookingCourierLoading, setBookingCourierLoading] = useState(false);
+    const [selectedProvider, setSelectedProvider] = useState<'steadfast' | 'pathao' | 'redx' | 'carrybee'>('steadfast');
+    const [bookingNote, setBookingNote] = useState('');
+    const [copiedConsignment, setCopiedConsignment] = useState(false);
+
+    // Notification states
+    const [notificationLogs, setNotificationLogs] = useState<NotificationLogDto[]>([]);
+    const [resendingLogId, setResendingLogId] = useState<string | null>(null);
+
     const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-    useEffect(() => {
-        loadOrder();
+    const loadNotificationLogs = useCallback(async () => {
+        try {
+            const logs = await getOrderNotificationLogs(id);
+            setNotificationLogs(logs);
+        } catch (err) {
+            console.error('Error fetching notification logs:', err);
+        }
     }, [id]);
 
-    async function loadOrder() {
+    const loadCourierEvents = useCallback(async () => {
+        try {
+            const evts = await getCourierEventsForOrder(id);
+            setCourierEvents(evts);
+        } catch (err) {
+            console.error('Error fetching courier events:', err);
+        }
+    }, [id]);
+
+    const loadOrder = useCallback(async () => {
         setLoading(true);
         try {
             const data = await getAdminOrderById(id);
@@ -52,7 +84,90 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
         } finally {
             setLoading(false);
         }
+    }, [id]);
+
+    useEffect(() => {
+        loadOrder();
+        loadCourierEvents();
+        loadNotificationLogs();
+    }, [loadOrder, loadCourierEvents, loadNotificationLogs]);
+
+    async function handleResend(logId: string) {
+        if (!window.confirm('Resend this notification to the customer? This will bypass deduplication once.')) {
+            return;
+        }
+        setResendingLogId(logId);
+        try {
+            const res = await resendOrderNotification(logId);
+            if (res.success) {
+                showFlash('ok', 'Notification resent successfully.');
+                await loadNotificationLogs();
+                await loadOrder();
+            } else {
+                showFlash('err', res.error || 'Failed to resend notification.');
+            }
+        } catch (err) {
+            showFlash('err', err instanceof Error ? err.message : 'Error resending notification');
+        } finally {
+            setResendingLogId(null);
+        }
     }
+
+    function handleWhatsAppClick() {
+        if (!order?.shipping_phone) return;
+        const digits = order.shipping_phone.replace(/\D/g, '');
+        let normalized = digits;
+        if (normalized.startsWith('0')) normalized = '88' + normalized;
+        else if (!normalized.startsWith('88')) normalized = '880' + normalized;
+
+        const text = encodeURIComponent(
+            `Hello ${order.shipping_name || 'Customer'}, this is ValleyCentia regarding your order #${order.order_number}.`
+        );
+        recordOrderActivity(id, 'whatsapp_click', `Opened WhatsApp chat with +${normalized}`).catch(() => {});
+        window.open(`https://wa.me/${normalized}?text=${text}`, '_blank', 'noopener,noreferrer');
+    }
+
+    const handleSyncCourier = async () => {
+        setSyncingCourier(true);
+        try {
+            const res = await syncCourierStatus([id]);
+            if (res.results[0]?.changed) {
+                showFlash('ok', `Courier status updated: ${res.results[0].status}`);
+            } else if (res.results[0]?.error) {
+                showFlash('err', res.results[0].error);
+            } else {
+                showFlash('ok', 'Courier status is up to date.');
+            }
+            await loadOrder();
+            await loadCourierEvents();
+        } catch {
+            showFlash('err', 'Failed to sync with courier');
+        } finally {
+            setSyncingCourier(false);
+        }
+    };
+
+    const handleBookCourier = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setBookingCourierLoading(true);
+        try {
+            const res = await bookCourier(id, selectedProvider, {
+                specialInstruction: bookingNote,
+            });
+            if (res.success) {
+                showFlash('ok', `Booked with ${selectedProvider.toUpperCase()} (Consignment: ${res.consignmentId})`);
+                await loadOrder();
+                await loadCourierEvents();
+            } else {
+                showFlash('err', res.error || 'Courier booking failed');
+            }
+        } catch (err: unknown) {
+            const message = err instanceof Error ? err.message : 'Booking failed';
+            showFlash('err', message);
+        } finally {
+            setBookingCourierLoading(false);
+        }
+    };
 
     const showFlash = (type: 'ok' | 'err', text: string) => {
         setMsg({ type, text });
@@ -69,9 +184,29 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
             } else {
                 showFlash('ok', 'Order status updated successfully!');
                 setStatusNote('');
-                loadOrder();
+                await loadOrder();
+                await loadNotificationLogs();
             }
         } catch (err) {
+            showFlash('err', 'Failed to update order status');
+        } finally {
+            setUpdatingStatus(false);
+        }
+    };
+
+    const handleQuickStatusAction = async (target: string) => {
+        setUpdatingStatus(true);
+        try {
+            const res = await updateOrderStatus(id, target, statusNote || undefined);
+            if (res.error) {
+                showFlash('err', res.error);
+            } else {
+                showFlash('ok', `Order status updated to ${target.replace(/_/g, ' ')}.`);
+                setStatusNote('');
+                await loadOrder();
+                await loadNotificationLogs();
+            }
+        } catch {
             showFlash('err', 'Failed to update order status');
         } finally {
             setUpdatingStatus(false);
@@ -87,7 +222,8 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                 showFlash('err', res.error);
             } else {
                 showFlash('ok', 'Payment status updated successfully!');
-                loadOrder();
+                await loadOrder();
+                await loadNotificationLogs();
             }
         } catch (err) {
             showFlash('err', 'Failed to update payment status');
@@ -109,7 +245,8 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                 showFlash('err', res.error);
             } else {
                 showFlash('ok', 'Tracking details updated successfully!');
-                loadOrder();
+                await loadOrder();
+                await loadNotificationLogs();
             }
         } catch (err) {
             showFlash('err', 'Failed to update tracking details');
@@ -119,22 +256,35 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
     };
 
     // Styling helpers
-    const getStatusStyle = (status: string) => {
-        switch (status) {
+    const getStatusStyle = (orderStatus: string) => {
+        switch (orderStatus) {
             case 'delivered':
                 return { bg: 'rgba(34, 197, 94, 0.1)', color: '#22c55e', label: 'Delivered', icon: CheckCircle2 };
+            case 'partial_delivered':
+                return { bg: 'rgba(16, 185, 129, 0.1)', color: '#10b981', label: 'Partial Delivered', icon: CheckCircle2 };
             case 'shipped':
             case 'in_transit':
-                return { bg: 'rgba(59, 130, 246, 0.1)', color: '#3b82f6', label: 'Shipped', icon: Truck };
+                return { bg: 'rgba(99, 102, 241, 0.1)', color: '#6366f1', label: orderStatus === 'in_transit' ? 'In Transit' : 'Shipped', icon: Truck };
+            case 'courier_hold':
+                return { bg: 'rgba(139, 92, 246, 0.1)', color: '#8b5cf6', label: 'Courier Hold', icon: Truck };
             case 'confirmed':
+                return { bg: 'rgba(59, 130, 246, 0.12)', color: '#3b82f6', label: 'Confirmed', icon: CheckCircle2 };
             case 'processing':
-                return { bg: 'rgba(245, 197, 24, 0.1)', color: '#f5c518', label: 'Processing', icon: Clock };
+                return { bg: 'rgba(20, 184, 166, 0.1)', color: '#14b8a6', label: 'Processing', icon: RefreshCw };
+            case 'on_hold':
+                return { bg: 'rgba(249, 115, 22, 0.1)', color: '#f97316', label: 'On Hold', icon: Clock };
+            case 'scheduled':
+                return { bg: 'rgba(6, 182, 212, 0.1)', color: '#06b6d4', label: 'Scheduled', icon: Calendar };
             case 'pending':
-                return { bg: 'rgba(156, 163, 175, 0.1)', color: '#9ca3af', label: 'Pending', icon: Clock };
+                return { bg: 'rgba(245, 158, 11, 0.12)', color: '#f59e0b', label: 'Pending', icon: Clock };
+            case 'returning':
+            case 'return_received':
+            case 'return_missing':
+                return { bg: 'rgba(244, 63, 94, 0.1)', color: '#f43f5e', label: orderStatus.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()), icon: AlertCircle };
             case 'cancelled':
                 return { bg: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', label: 'Cancelled', icon: ShieldAlert };
             default:
-                return { bg: 'rgba(156, 163, 175, 0.1)', color: '#9ca3af', label: status, icon: AlertCircle };
+                return { bg: 'rgba(156, 163, 175, 0.1)', color: '#9ca3af', label: orderStatus.replace(/_/g, ' '), icon: AlertCircle };
         }
     };
 
@@ -232,28 +382,53 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                     </p>
                 </div>
                 
-                <Link
-                    href={`/admin/orders/${order.id}/invoice`}
-                    target="_blank"
-                    style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '10px 18px',
-                        background: 'var(--color-bg-secondary)',
-                        border: '1.5px solid var(--color-border)',
-                        borderRadius: 'var(--radius-md)',
-                        color: 'var(--color-text-primary)',
-                        fontSize: 13,
-                        fontWeight: 700,
-                        textDecoration: 'none',
-                        transition: 'all var(--transition-fast)',
-                        cursor: 'pointer'
-                    }}
-                >
-                    <Printer size={15} color="var(--color-accent)" />
-                    Print/View Invoice
-                </Link>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {order.shipping_phone && (
+                        <button
+                            type="button"
+                            onClick={handleWhatsAppClick}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '10px 16px',
+                                background: 'rgba(34, 197, 94, 0.15)',
+                                color: '#22c55e',
+                                border: '1.5px solid rgba(34, 197, 94, 0.3)',
+                                borderRadius: 'var(--radius-md)',
+                                fontSize: 13,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            <MessageSquare size={15} />
+                            WhatsApp
+                        </button>
+                    )}
+
+                    <Link
+                        href={`/admin/orders/${order.id}/invoice`}
+                        target="_blank"
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '10px 18px',
+                            background: 'var(--color-bg-secondary)',
+                            border: '1.5px solid var(--color-border)',
+                            borderRadius: 'var(--radius-md)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: 13,
+                            fontWeight: 700,
+                            textDecoration: 'none',
+                            transition: 'all var(--transition-fast)',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        <Printer size={15} color="var(--color-accent)" />
+                        Print/View Invoice
+                    </Link>
+                </div>
             </div>
 
             {/* Layout Grid */}
@@ -383,7 +558,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                                     <div>
                                         <strong style={{ color: 'var(--color-text-primary)', display: 'block', marginBottom: 4 }}>Customer Notes:</strong>
                                         <p style={{ background: 'var(--color-bg-tertiary)', padding: 12, borderRadius: 6, margin: 0, color: 'var(--color-text-secondary)', fontStyle: 'italic' }}>
-                                            "{order.notes}"
+                                            &quot;{order.notes}&quot;
                                         </p>
                                     </div>
                                 )}
@@ -396,10 +571,274 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                 {/* Right Area (Order modifiers / Timeline) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
                     
+                    {/* Courier Logistics Panel */}
+                    <div style={panelStyle}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, borderBottom: '1px solid var(--color-border)', paddingBottom: 12 }}>
+                            <h3 style={{ ...panelTitleStyle, display: 'flex', alignItems: 'center', gap: 6, margin: 0 }}>
+                                <Truck size={15} /> Courier Logistics
+                            </h3>
+                            {order.courier?.environment && (
+                                <span style={{
+                                    fontSize: 9, fontWeight: 800, textTransform: 'uppercase',
+                                    padding: '2px 6px', borderRadius: 'var(--radius-sm)',
+                                    background: order.courier.environment === 'mock' ? 'rgba(168, 85, 247, 0.2)' : order.courier.environment === 'sandbox' ? 'rgba(245, 158, 11, 0.2)' : 'rgba(34, 197, 94, 0.2)',
+                                    color: order.courier.environment === 'mock' ? '#c084fc' : order.courier.environment === 'sandbox' ? '#f59e0b' : '#22c55e',
+                                }}>
+                                    {order.courier.environment} mode
+                                </span>
+                            )}
+                        </div>
+
+                        {order.courier?.needsReview && (
+                            <div style={{
+                                padding: 10, borderRadius: 'var(--radius-md)',
+                                background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.3)',
+                                color: '#ef4444', fontSize: 12, marginBottom: 14, display: 'flex', gap: 8, alignItems: 'center'
+                            }}>
+                                <AlertTriangle size={16} style={{ flexShrink: 0 }} />
+                                <div>
+                                    <strong>Needs Review:</strong> Courier reported an out-of-order status update. Check courier tracking.
+                                </div>
+                            </div>
+                        )}
+
+                        {order.courier?.consignmentId ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, fontSize: 13 }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ color: 'var(--color-text-muted)' }}>Provider</span>
+                                    <strong style={{ color: 'var(--color-text-primary)', textTransform: 'uppercase' }}>{order.courier.provider}</strong>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <span style={{ color: 'var(--color-text-muted)' }}>Consignment ID</span>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <code style={{ background: 'var(--color-bg-tertiary)', padding: '2px 6px', borderRadius: 4, fontFamily: 'monospace' }}>
+                                            {order.courier.consignmentId}
+                                        </code>
+                                        <button
+                                            onClick={() => {
+                                                if (order.courier?.consignmentId) {
+                                                    navigator.clipboard.writeText(order.courier.consignmentId);
+                                                    setCopiedConsignment(true);
+                                                    setTimeout(() => setCopiedConsignment(false), 2000);
+                                                }
+                                            }}
+                                            style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer', padding: 2 }}
+                                            title="Copy Consignment ID"
+                                        >
+                                            {copiedConsignment ? <Check size={12} color="#22c55e" /> : <Copy size={12} />}
+                                        </button>
+                                        {order.tracking_url && (
+                                            <a
+                                                href={order.tracking_url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title="Open Tracking Portal"
+                                                style={{ color: 'var(--color-accent)', display: 'inline-flex' }}
+                                            >
+                                                <ExternalLink size={12} />
+                                            </a>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ color: 'var(--color-text-muted)' }}>Courier Status</span>
+                                    <span style={{ fontWeight: 700, textTransform: 'capitalize', color: 'var(--color-text-primary)' }}>
+                                        {order.courier.status?.replace(/_/g, ' ') || 'Booked'}
+                                    </span>
+                                </div>
+
+                                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                                    <span style={{ color: 'var(--color-text-muted)' }}>Courier Charge</span>
+                                    <span>৳{order.courier.courierCharge || 0}</span>
+                                </div>
+
+                                {order.courier.lastSyncedAt && (
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--color-text-muted)' }}>
+                                        <span>Last Synced</span>
+                                        <span>{new Date(order.courier.lastSyncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                                    </div>
+                                )}
+
+                                <button
+                                    onClick={handleSyncCourier}
+                                    disabled={syncingCourier}
+                                    style={{
+                                        ...submitButtonStyle,
+                                        background: 'var(--color-bg-elevated)',
+                                        color: 'var(--color-text-primary)',
+                                        border: '1px solid var(--color-border)',
+                                        marginTop: 4
+                                    }}
+                                >
+                                    {syncingCourier ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <RefreshCw size={13} />}
+                                    Sync Courier Status
+                                </button>
+                            </div>
+                        ) : !['confirmed', 'processing'].includes(order.status) ? (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0 }}>
+                                    This order is currently &quot;{order.status.replace(/_/g, ' ')}&quot;. Confirm the order first before booking courier dispatch.
+                                </p>
+                                {(VALID_ORDER_TRANSITIONS[order.status] || []).includes('confirmed') && (
+                                    <button
+                                        type="button"
+                                        disabled={updatingStatus}
+                                        onClick={() => handleQuickStatusAction('confirmed')}
+                                        style={submitButtonStyle}
+                                    >
+                                        {updatingStatus ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={13} />}
+                                        Confirm Order to Enable Dispatch
+                                    </button>
+                                )}
+                            </div>
+                        ) : (
+                            <form onSubmit={handleBookCourier} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0 }}>
+                                    Order is not dispatched yet. Select courier to book consignment:
+                                </p>
+                                <div>
+                                    <label style={labelStyle}>Provider</label>
+                                    <select
+                                        value={selectedProvider}
+                                        onChange={e => setSelectedProvider(e.target.value as any)}
+                                        style={inputStyle}
+                                    >
+                                        <option value="steadfast">Steadfast Courier</option>
+                                        <option value="pathao">Pathao Courier</option>
+                                        <option value="redx">RedX</option>
+                                        <option value="carrybee">Carrybee</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label style={labelStyle}>Delivery Note</label>
+                                    <input
+                                        type="text"
+                                        value={bookingNote}
+                                        onChange={e => setBookingNote(e.target.value)}
+                                        placeholder="Special handling note..."
+                                        style={inputStyle}
+                                    />
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={bookingCourierLoading}
+                                    style={submitButtonStyle}
+                                >
+                                    {bookingCourierLoading ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Truck size={13} />}
+                                    Book Consignment
+                                </button>
+                            </form>
+                        )}
+
+                        {/* Collapsible Courier Events Timeline */}
+                        {courierEvents.length > 0 && (
+                            <div style={{ marginTop: 14, borderTop: '1px solid var(--color-border)', paddingTop: 10 }}>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowEvents(!showEvents)}
+                                    style={{
+                                        background: 'none', border: 'none', width: '100%',
+                                        display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                                        color: 'var(--color-text-muted)', fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: 0
+                                    }}
+                                >
+                                    <span>Courier Webhooks & Events ({courierEvents.length})</span>
+                                    {showEvents ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                                </button>
+
+                                {showEvents && (
+                                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10, maxHeight: 200, overflowY: 'auto' }}>
+                                        {courierEvents.map(evt => (
+                                            <div
+                                                key={evt.id}
+                                                style={{
+                                                    padding: '6px 10px', borderRadius: 'var(--radius-sm)',
+                                                    background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', fontSize: 11
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                                                    <span>{evt.normalizedStatus}</span>
+                                                    <span style={{ fontSize: 10, color: 'var(--color-text-muted)' }}>
+                                                        {new Date(evt.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                    </span>
+                                                </div>
+                                                <div style={{ color: 'var(--color-text-muted)', fontSize: 10, marginTop: 2 }}>
+                                                    Raw: {evt.rawStatus} | Provider: {evt.provider}
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+
                     {/* Order Status Action Panel */}
                     <div style={panelStyle}>
                         <h3 style={{ ...panelTitleStyle, display: 'flex', alignItems: 'center', gap: 6 }}><Edit3 size={15} /> Order Actions</h3>
-                        
+
+                        {order.status === 'pending' && (
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+                                <button
+                                    type="button"
+                                    disabled={updatingStatus}
+                                    onClick={() => handleQuickStatusAction('confirmed')}
+                                    style={{
+                                        flex: 1,
+                                        minWidth: 110,
+                                        padding: '8px 10px',
+                                        borderRadius: 'var(--radius-md)',
+                                        border: '1px solid rgba(59, 130, 246, 0.4)',
+                                        background: 'rgba(59, 130, 246, 0.14)',
+                                        color: '#3b82f6',
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        cursor: updatingStatus ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    Confirm Order
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={updatingStatus}
+                                    onClick={() => handleQuickStatusAction('on_hold')}
+                                    style={{
+                                        padding: '8px 10px',
+                                        borderRadius: 'var(--radius-md)',
+                                        border: '1px solid rgba(249, 115, 22, 0.4)',
+                                        background: 'rgba(249, 115, 22, 0.14)',
+                                        color: '#f97316',
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        cursor: updatingStatus ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    Put On Hold
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={updatingStatus}
+                                    onClick={() => handleQuickStatusAction('cancelled')}
+                                    style={{
+                                        padding: '8px 10px',
+                                        borderRadius: 'var(--radius-md)',
+                                        border: '1px solid rgba(239, 68, 68, 0.4)',
+                                        background: 'rgba(239, 68, 68, 0.14)',
+                                        color: '#ef4444',
+                                        fontSize: 12,
+                                        fontWeight: 700,
+                                        cursor: updatingStatus ? 'wait' : 'pointer',
+                                    }}
+                                >
+                                    Cancel Order
+                                </button>
+                            </div>
+                        )}
+
                         {/* Status Update Form */}
                         <form onSubmit={handleStatusUpdate} style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: 20, marginBottom: 20 }}>
                             <label style={labelStyle}>Order Status</label>
@@ -408,13 +847,11 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                                 onChange={(e) => setStatus(e.target.value)}
                                 style={inputStyle}
                             >
-                                <option value="pending">Pending</option>
-                                <option value="confirmed">Confirmed</option>
-                                <option value="processing">Processing</option>
-                                <option value="shipped">Shipped</option>
-                                <option value="in_transit">In Transit</option>
-                                <option value="delivered">Delivered</option>
-                                <option value="cancelled">Cancelled</option>
+                                {Array.from(new Set([order.status, ...(VALID_ORDER_TRANSITIONS[order.status] || [])])).map(st => (
+                                    <option key={st} value={st} style={{ background: '#18181b', color: '#f4f4f5' }}>
+                                        {st.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}
+                                    </option>
+                                ))}
                             </select>
 
                             <label style={{ ...labelStyle, marginTop: 12 }}>Status Update Note</label>
@@ -427,7 +864,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                             />
 
                             <button type="submit" disabled={updatingStatus || order.status === status} style={submitButtonStyle}>
-                                {updatingStatus ? <Loader2 size={13} style={{ animation: 'spin 1s linear' }} /> : <Send size={13} />} Update Status
+                                {updatingStatus ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Send size={13} />} Update Status
                             </button>
                         </form>
 
@@ -446,7 +883,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                             </select>
 
                             <button type="submit" disabled={updatingPayment || order.payment_status === paymentStatus} style={{ ...submitButtonStyle, background: 'var(--color-bg-elevated)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border)' }}>
-                                {updatingPayment ? <Loader2 size={13} style={{ animation: 'spin 1s linear' }} /> : <CheckCircle2 size={13} />} Update Payment
+                                {updatingPayment ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <CheckCircle2 size={13} />} Update Payment
                             </button>
                         </form>
 
@@ -481,9 +918,104 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                             />
 
                             <button type="submit" disabled={updatingTracking} style={{ ...submitButtonStyle, background: 'var(--color-bg-elevated)', color: 'var(--color-text-primary)', border: '1px solid var(--color-border)' }}>
-                                {updatingTracking ? <Loader2 size={13} style={{ animation: 'spin 1s linear' }} /> : <Check size={13} />} Save Tracking
+                                {updatingTracking ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Check size={13} />} Save Tracking
                             </button>
                         </form>
+                    </div>
+
+                    {/* Customer Notifications Panel */}
+                    <div style={panelStyle}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid var(--color-border)', paddingBottom: 10, marginBottom: 14 }}>
+                            <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, fontFamily: "'Outfit', sans-serif", color: 'var(--color-text-primary)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <Bell size={15} style={{ color: '#f5c518' }} /> Notifications ({notificationLogs.length})
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={loadNotificationLogs}
+                                style={{ background: 'none', border: 'none', color: 'var(--color-text-muted)', cursor: 'pointer', padding: 2 }}
+                                title="Refresh notification logs"
+                            >
+                                <RefreshCw size={13} />
+                            </button>
+                        </div>
+
+                        {notificationLogs.length === 0 ? (
+                            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', textAlign: 'center', padding: '12px 0' }}>
+                                No notifications dispatched yet.
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                {notificationLogs.map(log => {
+                                    const isSent = log.status === 'sent';
+                                    const isSkipped = log.status === 'skipped';
+
+                                    const badgeBg = isSent ? 'rgba(34, 197, 94, 0.15)' : isSkipped ? 'rgba(245, 158, 11, 0.15)' : 'rgba(239, 68, 68, 0.15)';
+                                    const badgeColor = isSent ? '#22c55e' : isSkipped ? '#f59e0b' : '#ef4444';
+
+                                    return (
+                                        <div
+                                            key={log.id}
+                                            style={{
+                                                padding: '10px 12px',
+                                                borderRadius: 8,
+                                                background: 'var(--color-bg-tertiary)',
+                                                border: '1px solid var(--color-border)',
+                                                fontSize: 12,
+                                            }}
+                                        >
+                                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                    <span style={{ fontWeight: 700, color: 'var(--color-text-primary)', textTransform: 'uppercase' }}>
+                                                        {log.templateKey}
+                                                    </span>
+                                                    <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: badgeBg, color: badgeColor, fontWeight: 700 }}>
+                                                        {log.status.toUpperCase()}
+                                                    </span>
+                                                </div>
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleResend(log.id)}
+                                                    disabled={resendingLogId === log.id}
+                                                    style={{
+                                                        fontSize: 11,
+                                                        fontWeight: 600,
+                                                        background: 'none',
+                                                        border: '1px solid var(--color-border)',
+                                                        borderRadius: 4,
+                                                        color: '#f5c518',
+                                                        padding: '2px 8px',
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    {resendingLogId === log.id ? 'Sending...' : 'Resend'}
+                                                </button>
+                                            </div>
+
+                                            <div style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+                                                To: {log.phone} ({log.provider})
+                                            </div>
+
+                                            {log.skipReason && (
+                                                <div style={{ color: '#f59e0b', fontSize: 11, marginTop: 2 }}>
+                                                    Reason: {log.skipReason}
+                                                </div>
+                                            )}
+
+                                            {log.lastError && (
+                                                <div style={{ color: '#ef4444', fontSize: 11, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                    {log.lastError}
+                                                </div>
+                                            )}
+
+                                            <div style={{ color: 'var(--color-text-muted)', fontSize: 10, marginTop: 4 }}>
+                                                {new Date(log.createdAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
 
                     {/* Timeline Log */}
@@ -496,30 +1028,50 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                                 width: 2, background: 'var(--color-border)', zIndex: 1
                             }} />
 
-                            {order.status_history.map((h, i) => {
-                                const isLatest = i === 0;
-                                return (
-                                    <div key={h.id} style={{ position: 'relative', zIndex: 2 }}>
-                                        {/* Dot */}
-                                        <div style={{
-                                            position: 'absolute', left: -12, top: 4, width: 8, height: 8,
-                                            borderRadius: '50%', background: isLatest ? 'var(--color-accent)' : 'var(--color-text-muted)',
-                                            border: `2.5px solid ${isLatest ? 'var(--color-accent-glow)' : 'var(--color-bg-secondary)'}`
-                                        }} />
-                                        <div style={{ fontSize: 13, fontWeight: 700, color: isLatest ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', textTransform: 'capitalize' }}>
-                                            {h.status.replace(/_/g, ' ')}
-                                        </div>
-                                        {h.note && (
-                                            <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 2 }}>
-                                                {h.note}
+                            {[
+                                ...(order.status_history || []).map(h => ({
+                                    id: h.id,
+                                    isActivity: false,
+                                    title: h.status.replace(/_/g, ' '),
+                                    note: h.note,
+                                    by: h.changed_by,
+                                    at: h.created_at,
+                                })),
+                                ...(order.activity || []).map((a, i) => ({
+                                    id: `act_${i}_${a.at}`,
+                                    isActivity: true,
+                                    title: `${a.type.toUpperCase()}${a.by ? ` by ${a.by}` : ''}`,
+                                    note: a.note,
+                                    by: a.by,
+                                    at: a.at,
+                                })),
+                            ]
+                                .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+                                .map((entry, i) => {
+                                    const isLatest = i === 0;
+                                    return (
+                                        <div key={entry.id} style={{ position: 'relative', zIndex: 2 }}>
+                                            {/* Dot */}
+                                            <div style={{
+                                                position: 'absolute', left: -12, top: 4, width: 8, height: 8,
+                                                borderRadius: '50%',
+                                                background: entry.isActivity ? '#06b6d4' : (isLatest ? 'var(--color-accent)' : 'var(--color-text-muted)'),
+                                                border: `2.5px solid ${isLatest ? 'var(--color-accent-glow)' : 'var(--color-bg-secondary)'}`
+                                            }} />
+                                            <div style={{ fontSize: 13, fontWeight: 700, color: isLatest ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', textTransform: 'capitalize' }}>
+                                                {entry.title}
                                             </div>
-                                        )}
-                                        <div style={{ fontSize: 10, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                                            {new Date(h.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                            {entry.note && (
+                                                <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 2 }}>
+                                                    {entry.note}
+                                                </div>
+                                            )}
+                                            <div style={{ fontSize: 10, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                                                {new Date(entry.at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                                            </div>
                                         </div>
-                                    </div>
-                                );
-                            })}
+                                    );
+                                })}
                         </div>
                     </div>
 

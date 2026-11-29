@@ -1,30 +1,81 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Search, User, X, ChevronDown, Sparkles, LogOut } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { usePathname, useRouter } from 'next/navigation';
+import {
+    Search,
+    User,
+    X,
+    ChevronDown,
+    Sparkles,
+    LogOut,
+    Package,
+    Heart,
+    ArrowRight,
+} from 'lucide-react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useAuth } from '@/lib/AuthContext';
+import { useWishlist } from '@/lib/WishlistContext';
 import { useBodyScrollLock } from '@/hooks/useBodyScrollLock';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 import { useSearch, type SearchProduct } from '@/hooks/useSearch';
 import type { NavLink } from './constants';
+import {
+    FALLBACK_TOP_LEVEL_LINKS,
+    buildMobileSignInHref,
+    buildDrawerSearchSubmitHref,
+    isNavHrefActive,
+    isCategoryGroupActive,
+    getCategoryPanelId,
+    getViewAllCategoryLabel,
+    resolveDrawerUserSummary,
+    shouldCloseOnHorizontalSwipe,
+    normalizeQueryString,
+} from './mobileMenuUtils';
 
-interface MobileMenuProps {
+export interface MobileMenuProps {
     isOpen: boolean;
     onClose: () => void;
     navLinks: NavLink[];
+    navEnabled?: boolean;
+    navLoading?: boolean;
     allProducts: SearchProduct[];
+    triggerRef?: React.RefObject<HTMLElement | null>;
 }
 
-export default function MobileMenu({ isOpen, onClose, navLinks, allProducts }: MobileMenuProps) {
-    const { user, signOut } = useAuth();
+export default function MobileMenu({
+    isOpen,
+    onClose,
+    navLinks,
+    navEnabled = true,
+    navLoading = false,
+    allProducts,
+    triggerRef,
+}: MobileMenuProps) {
+    const router = useRouter();
+    const pathname = usePathname() || '/';
+    const prefersReducedMotion = useReducedMotion();
+    const { user, profile, role, signOut } = useAuth();
+    const { wishlistCount } = useWishlist();
+
+    const [currentSearch, setCurrentSearch] = useState<string>('');
+    const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+    const [searchFocused, setSearchFocused] = useState(false);
+
+    const drawerPanelRef = useRef<HTMLDivElement>(null);
+    const closeBtnRef = useRef<HTMLButtonElement>(null);
+    const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
     useBodyScrollLock(isOpen);
-    useOverlayHistory({
+
+    const { closeForNavigation } = useOverlayHistory({
         overlayId: 'mobile-menu-drawer',
         isOpen,
         onClose,
+        triggerRef,
+        closeOtherOverlays: true,
     });
 
     const {
@@ -35,10 +86,172 @@ export default function MobileMenu({ isOpen, onClose, navLinks, allProducts }: M
         resetSearch,
     } = useSearch(allProducts);
 
-    const handleSelectSearchProduct = () => {
-        onClose();
-        resetSearch();
-    };
+    // Synchronize current location search params when drawer opens or route changes
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const updateSearch = () => {
+            setCurrentSearch(window.location.search || '');
+        };
+        updateSearch();
+        window.addEventListener('popstate', updateSearch);
+        return () => window.removeEventListener('popstate', updateSearch);
+    }, [pathname, isOpen]);
+
+    // When drawer opens, move focus inside the dialog
+    useEffect(() => {
+        if (!isOpen) return;
+        const raf = requestAnimationFrame(() => {
+            closeBtnRef.current?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [isOpen]);
+
+    // Escape key to close + Focus trap inside the drawer while open
+    useEffect(() => {
+        if (!isOpen || typeof document === 'undefined') return;
+
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                onClose();
+                return;
+            }
+
+            if (e.key === 'Tab' && drawerPanelRef.current) {
+                const focusables = Array.from(
+                    drawerPanelRef.current.querySelectorAll<HTMLElement>(
+                        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                    )
+                ).filter(el => !el.hasAttribute('disabled') && el.offsetParent !== null);
+
+                if (focusables.length === 0) return;
+
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                const active = document.activeElement as HTMLElement | null;
+
+                if (e.shiftKey) {
+                    if (!active || active === first || !drawerPanelRef.current.contains(active)) {
+                        e.preventDefault();
+                        last.focus();
+                    }
+                } else {
+                    if (!active || active === last || !drawerPanelRef.current.contains(active)) {
+                        e.preventDefault();
+                        first.focus();
+                    }
+                }
+            }
+        };
+
+        document.addEventListener('keydown', handleKeyDown);
+        return () => document.removeEventListener('keydown', handleKeyDown);
+    }, [isOpen, onClose]);
+
+    // Navigate cleanly from a link inside the drawer without leaving a stale overlay history entry
+    const handleNavigateLink = useCallback(
+        (e: React.MouseEvent<HTMLAnchorElement>, targetHref: string) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                return;
+            }
+            const currentFull =
+                typeof window !== 'undefined'
+                    ? `${window.location.pathname}${normalizeQueryString(window.location.search)}`
+                    : `${pathname}${normalizeQueryString(currentSearch)}`;
+
+            resetSearch();
+
+            if (targetHref.trim() === currentFull) {
+                // Already on the exact target URL: close drawer and pop synthetic overlay entry
+                e.preventDefault();
+                onClose();
+                return;
+            }
+
+            // Close drawer and consume synthetic overlay history entry so `<Link replace>`
+            // overwrites the synthetic overlay entry in-place with the new destination route.
+            closeForNavigation();
+        },
+        [pathname, currentSearch, onClose, closeForNavigation, resetSearch]
+    );
+
+    const handleSearchSubmit = useCallback(
+        (e: React.FormEvent<HTMLFormElement>) => {
+            e.preventDefault();
+            const submitHref = buildDrawerSearchSubmitHref(searchQuery);
+            if (!submitHref) return;
+
+            const currentFull =
+                typeof window !== 'undefined'
+                    ? `${window.location.pathname}${normalizeQueryString(window.location.search)}`
+                    : `${pathname}${normalizeQueryString(currentSearch)}`;
+
+            resetSearch();
+
+            if (submitHref === currentFull) {
+                onClose();
+                return;
+            }
+
+            closeForNavigation();
+            router.replace(submitHref);
+        },
+        [searchQuery, pathname, currentSearch, resetSearch, onClose, closeForNavigation, router]
+    );
+
+    const handleToggleCategory = useCallback((categoryName: string) => {
+        setExpandedCategory(prev => (prev === categoryName ? null : categoryName));
+    }, []);
+
+    const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+        if (e.touches.length !== 1) return;
+        touchStartRef.current = {
+            x: e.touches[0].clientX,
+            y: e.touches[0].clientY,
+        };
+    }, []);
+
+    const handleTouchEnd = useCallback(
+        (e: React.TouchEvent<HTMLDivElement>) => {
+            if (!touchStartRef.current || e.changedTouches.length !== 1) return;
+            const { x: startX, y: startY } = touchStartRef.current;
+            touchStartRef.current = null;
+            const endX = e.changedTouches[0].clientX;
+            const endY = e.changedTouches[0].clientY;
+            if (shouldCloseOnHorizontalSwipe(startX, startY, endX, endY)) {
+                onClose();
+            }
+        },
+        [onClose]
+    );
+
+    const signInHref = buildMobileSignInHref(pathname, currentSearch);
+    const userSummary = resolveDrawerUserSummary(user, profile);
+    const isAdminUser = role === 'admin' || user?.role === 'admin';
+    const [skeletonVisible, setSkeletonVisible] = useState(true);
+
+    useEffect(() => {
+        if (!navEnabled || !navLoading || (navLinks && navLinks.length > 0)) {
+            setSkeletonVisible(false);
+            return;
+        }
+        // Cap skeleton placeholder to ~1.5s max, then disappear silently
+        const timer = setTimeout(() => {
+            setSkeletonVisible(false);
+        }, 1500);
+        return () => clearTimeout(timer);
+    }, [navEnabled, navLoading, navLinks]);
+
+    const hasLoadedLinks = navEnabled && Boolean(navLinks && navLinks.length > 0);
+    const displayedLinks = hasLoadedLinks
+        ? navLinks
+        : (navEnabled && navLoading && skeletonVisible ? [] : FALLBACK_TOP_LEVEL_LINKS);
+
+    const backdropTransition = prefersReducedMotion ? { duration: 0 } : { duration: 0.22 };
+    const panelTransition = prefersReducedMotion
+        ? { duration: 0 }
+        : { type: 'tween' as const, ease: [0.16, 1, 0.3, 1] as [number, number, number, number], duration: 0.32 };
 
     return (
         <AnimatePresence>
@@ -47,268 +260,688 @@ export default function MobileMenu({ isOpen, onClose, navLinks, allProducts }: M
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
                     exit={{ opacity: 0 }}
-                    transition={{ duration: 0.25 }}
+                    transition={backdropTransition}
+                    className="mobile-drawer-backdrop"
                     style={{
                         position: 'fixed',
                         inset: 0,
-                        zIndex: 1100,
-                        background: 'rgba(0, 0, 0, 0.4)',
-                        backdropFilter: 'blur(6px)',
+                        zIndex: 1200,
+                        background: 'var(--drawer-backdrop)',
                     }}
                     onClick={onClose}
                 >
                     <motion.div
-                        initial={{ x: '-100%' }}
-                        animate={{ x: 0 }}
-                        exit={{ x: '-100%' }}
-                        transition={{ type: 'tween', ease: [0.16, 1, 0.3, 1], duration: 0.4 }}
+                        ref={drawerPanelRef}
+                        id="mobile-menu-drawer"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-label="Navigation menu"
+                        initial={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
+                        animate={prefersReducedMotion ? { opacity: 1 } : { x: 0 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { x: '-100%' }}
+                        transition={panelTransition}
                         onClick={(e) => e.stopPropagation()}
+                        onTouchStart={handleTouchStart}
+                        onTouchEnd={handleTouchEnd}
+                        className="mobile-drawer-panel"
                         style={{
-                            position: 'absolute',
+                            position: 'fixed',
                             left: 0,
                             top: 0,
                             bottom: 0,
-                            width: '290px',
-                            background: 'linear-gradient(to bottom, #ffffff, #fafafa)',
-                            padding: '20px 20px 32px',
+                            height: '100dvh',
+                            maxHeight: '100dvh',
+                            width: 'min(320px, calc(100vw - 44px))',
+                            background: 'var(--drawer-bg)',
+                            color: 'var(--drawer-text)',
                             display: 'flex',
                             flexDirection: 'column',
-                            overflowY: 'auto',
-                            boxShadow: '8px 0 32px rgba(0, 0, 0, 0.1)',
-                            borderTopRightRadius: '16px',
-                            borderBottomRightRadius: '16px',
+                            overflow: 'hidden',
+                            borderRight: '1px solid var(--drawer-border)',
                         }}
                     >
-                        {/* Drawer Header */}
-                        <div style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            marginBottom: '20px',
-                            paddingBottom: '12px',
-                            borderBottom: '1px solid rgba(0, 0, 0, 0.05)',
-                        }}>
-                            <Link href="/" onClick={onClose}>
-                                <Image
-                                    src="/logo69.png"
-                                    alt="ValleyCentia Logo"
-                                    width={140}
-                                    height={42}
-                                    priority
-                                    unoptimized
-                                    style={{ height: '32px', width: 'auto', objectFit: 'contain' }}
-                                />
-                            </Link>
-                            <button
-                                onClick={onClose}
-                                style={{
-                                    background: 'rgba(0,0,0,0.04)',
-                                    border: 'none',
-                                    color: '#1a1a1a',
-                                    cursor: 'pointer',
-                                    padding: '8px',
-                                    borderRadius: '50%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    transition: 'background 0.2s ease',
-                                }}
-                                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.08)'; }}
-                                onMouseLeave={(e) => { e.currentTarget.style.background = 'rgba(0,0,0,0.04)'; }}
-                                aria-label="Close menu"
-                            >
-                                <X size={18} />
-                            </button>
-                        </div>
-
-                        {/* Mobile Search */}
+                        {/* ── Zone 1: Pinned Black Header + Search Bar ── */}
                         <div
                             style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                background: '#f5f5f7',
-                                borderRadius: '20px',
-                                border: '1px solid rgba(0, 0, 0, 0.08)',
-                                padding: '0 16px',
-                                height: '40px',
-                                marginBottom: '20px',
-                                transition: 'all 0.2s ease',
+                                flexShrink: 0,
+                                background: 'var(--drawer-header-bg)',
+                                padding: '14px 16px 14px',
+                                borderBottom: '1px solid var(--drawer-border)',
                             }}
                         >
-                            <Search size={15} style={{ color: '#888', flexShrink: 0 }} />
-                            <input
-                                type="text"
-                                placeholder="Search..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
+                            {/* Top Row: Blended Logo + 44x44px Close Button */}
+                            <div
                                 style={{
-                                    background: 'none',
-                                    border: 'none',
-                                    outline: 'none',
-                                    width: '100%',
-                                    fontSize: '14px',
-                                    color: '#1a1a1a',
-                                    padding: '0 10px',
-                                    fontFamily: "'Inter', sans-serif",
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    marginBottom: '14px',
                                 }}
-                            />
-                        </div>
-
-                        {/* Mobile Menu Search Results */}
-                        {hasQuery && (
-                            <div style={{ background: '#f5f5f7', border: '1px solid rgba(0, 0, 0, 0.08)', borderRadius: '12px', padding: '12px', marginBottom: '16px' }}>
-                                {filteredProducts.length > 0 ? (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '300px', overflowY: 'auto' }}>
-                                        {filteredProducts.map((product) => (
-                                            <Link
-                                                key={product.id}
-                                                href={product.href}
-                                                onClick={handleSelectSearchProduct}
-                                                style={{ display: 'flex', alignItems: 'center', gap: '10px', textDecoration: 'none', color: '#1a1a1a' }}
-                                            >
-                                                <div style={{ width: '40px', height: '40px', borderRadius: '6px', overflow: 'hidden', flexShrink: 0, position: 'relative' }}>
-                                                    <Image src={product.image} alt={product.name} fill sizes="40px" style={{ objectFit: 'cover' }} />
-                                                </div>
-                                                <div style={{ flex: 1, minWidth: 0 }}>
-                                                    <p style={{ margin: '0 0 2px 0', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: "'Inter', sans-serif", color: '#1a1a1a' }}>
-                                                        {product.name}
-                                                    </p>
-                                                    <p style={{ margin: 0, fontSize: '12px', fontWeight: 700, color: '#1a1a1a', fontFamily: "'Inter', sans-serif" }}>
-                                                        ৳{product.price}
-                                                    </p>
-                                                </div>
-                                            </Link>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <p style={{ margin: 0, fontSize: '13px', color: '#888', textAlign: 'center', fontFamily: "'Inter', sans-serif" }}>
-                                        No results found
-                                    </p>
-                                )}
-                            </div>
-                        )}
-
-                        {/* Navigation Links */}
-                        {navLinks.map((link) => (
-                            <MobileNavItem
-                                key={link.name}
-                                link={link}
-                                onClose={onClose}
-                            />
-                        ))}
-
-                        {/* Mobile User Actions */}
-                        <div style={{ marginTop: 'auto', paddingTop: '24px', borderTop: '1px solid rgba(0, 0, 0, 0.06)' }}>
-                            {user ? (
-                                <>
-                                    <div style={{
-                                        padding: '12px 16px',
-                                        background: '#f8f9fa',
-                                        borderRadius: '12px',
-                                        border: '1px solid rgba(0, 0, 0, 0.04)',
-                                        marginBottom: '16px',
+                            >
+                                <Link
+                                    href="/"
+                                    replace
+                                    onClick={(e) => handleNavigateLink(e, '/')}
+                                    aria-label="ValleyCentia Home"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        minHeight: '44px',
+                                        padding: '4px 0',
+                                        borderRadius: '6px',
+                                    }}
+                                >
+                                    <Image
+                                        src="/logo69.png"
+                                        alt="ValleyCentia Logo"
+                                        width={140}
+                                        height={42}
+                                        priority
+                                        unoptimized
+                                        style={{
+                                            height: '32px',
+                                            width: 'auto',
+                                            objectFit: 'contain',
+                                            display: 'block',
+                                        }}
+                                    />
+                                </Link>
+                                <button
+                                    ref={closeBtnRef}
+                                    type="button"
+                                    onClick={onClose}
+                                    aria-label="Close menu"
+                                    style={{
+                                        width: '44px',
+                                        height: '44px',
+                                        borderRadius: '50%',
+                                        background: 'var(--drawer-surface)',
+                                        border: '1px solid rgba(255, 255, 255, 0.32)',
+                                        color: 'var(--drawer-accent)',
+                                        cursor: 'pointer',
                                         display: 'flex',
                                         alignItems: 'center',
-                                        gap: '12px',
-                                    }}>
-                                        <div style={{
-                                            width: '32px', height: '32px', borderRadius: '50%',
-                                            background: 'linear-gradient(135deg, #1a1a1a, #333333)',
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                            fontSize: '12px', fontWeight: 800, color: '#ffffff',
-                                            fontFamily: "'Outfit', sans-serif",
-                                            flexShrink: 0,
-                                        }}>
-                                            {(user.fullName || user.name || user.email || 'U').charAt(0).toUpperCase()}
-                                        </div>
-                                        <div style={{ minWidth: 0, flex: 1 }}>
-                                            <p style={{ margin: 0, fontSize: '10px', color: '#888', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px' }}>Signed in as</p>
-                                            <p style={{ margin: '1px 0 0 0', fontSize: '13px', color: '#1a1a1a', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: "'Inter', sans-serif" }}>
-                                                {user.email}
-                                            </p>
-                                        </div>
-                                    </div>
-                                    <Link
-                                        href="/profile"
-                                        onClick={onClose}
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                        transition: 'background-color 0.18s ease, border-color 0.18s ease',
+                                    }}
+                                >
+                                    <X size={20} strokeWidth={2.2} />
+                                </button>
+                            </div>
+
+                            {/* Search Form */}
+                            <form
+                                role="search"
+                                onSubmit={handleSearchSubmit}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    background: 'var(--drawer-surface)',
+                                    borderRadius: '10px',
+                                    border: searchFocused
+                                        ? '1px solid var(--drawer-accent)'
+                                        : '1px solid var(--drawer-border)',
+                                    padding: '0 12px',
+                                    height: '44px',
+                                    transition: 'border-color 0.18s ease',
+                                }}
+                            >
+                                <button
+                                    type="submit"
+                                    aria-label="Submit search"
+                                    style={{
+                                        background: 'none',
+                                        border: 'none',
+                                        padding: '4px',
+                                        marginRight: '4px',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        color: 'var(--drawer-accent)',
+                                        cursor: 'pointer',
+                                        flexShrink: 0,
+                                    }}
+                                >
+                                    <Search size={17} />
+                                </button>
+                                <input
+                                    type="search"
+                                    name="q"
+                                    id="drawer-site-search"
+                                    enterKeyHint="search"
+                                    placeholder="Search products..."
+                                    aria-label="Search products"
+                                    autoComplete="off"
+                                    autoCorrect="off"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                    data-lpignore="true"
+                                    data-1p-ignore="true"
+                                    data-bwignore="true"
+                                    data-form-type="other"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onFocus={() => setSearchFocused(true)}
+                                    onBlur={() => setSearchFocused(false)}
+                                    className="mobile-drawer-search-input"
+                                    style={{
+                                        background: 'transparent',
+                                        border: 'none',
+                                        outline: 'none',
+                                        width: '100%',
+                                        fontSize: '16px',
+                                        color: 'var(--drawer-accent)',
+                                        padding: '0 6px',
+                                        fontFamily: 'var(--font-outfit), sans-serif',
+                                    }}
+                                />
+                                {hasQuery && (
+                                    <button
+                                        type="button"
+                                        onClick={() => resetSearch()}
+                                        aria-label="Clear search"
                                         style={{
+                                            background: 'rgba(255, 255, 255, 0.08)',
+                                            border: 'none',
+                                            color: 'var(--drawer-text-muted)',
+                                            width: '24px',
+                                            height: '24px',
+                                            borderRadius: '50%',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            cursor: 'pointer',
+                                            flexShrink: 0,
+                                        }}
+                                    >
+                                        <X size={13} />
+                                    </button>
+                                )}
+                            </form>
+                        </div>
+
+                        {/* ── Zone 2: Scrollable Navigation & Live Search Results ── */}
+                        <div
+                            className="mobile-drawer-scroll"
+                            style={{
+                                flex: 1,
+                                overflowY: 'auto',
+                                padding: '8px 16px 16px',
+                            }}
+                        >
+                            {/* Live Search Results Panel */}
+                            {hasQuery && (
+                                <div
+                                    style={{
+                                        background: 'var(--drawer-surface)',
+                                        border: '1px solid var(--drawer-border)',
+                                        borderRadius: '12px',
+                                        padding: '10px',
+                                        marginBottom: '12px',
+                                    }}
+                                >
+                                    {filteredProducts.length > 0 ? (
+                                        <>
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '8px',
+                                                    maxHeight: '240px',
+                                                    overflowY: 'auto',
+                                                }}
+                                            >
+                                                {filteredProducts.slice(0, 6).map((product) => (
+                                                    <Link
+                                                        key={product.id}
+                                                        href={product.href}
+                                                        replace
+                                                        onClick={(e) => handleNavigateLink(e, product.href)}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '10px',
+                                                            padding: '6px',
+                                                            borderRadius: '8px',
+                                                            textDecoration: 'none',
+                                                            color: 'var(--drawer-text)',
+                                                            background: 'var(--drawer-surface-elevated)',
+                                                        }}
+                                                    >
+                                                        <div
+                                                            style={{
+                                                                width: '42px',
+                                                                height: '42px',
+                                                                borderRadius: '6px',
+                                                                overflow: 'hidden',
+                                                                flexShrink: 0,
+                                                                position: 'relative',
+                                                                background: '#1f1f23',
+                                                            }}
+                                                        >
+                                                            <Image
+                                                                src={product.image}
+                                                                alt={product.name}
+                                                                fill
+                                                                sizes="42px"
+                                                                style={{ objectFit: 'cover' }}
+                                                            />
+                                                        </div>
+                                                        <div style={{ flex: 1, minWidth: 0 }}>
+                                                            <p
+                                                                style={{
+                                                                    margin: '0 0 2px 0',
+                                                                    fontSize: '13px',
+                                                                    fontWeight: 600,
+                                                                    whiteSpace: 'nowrap',
+                                                                    overflow: 'hidden',
+                                                                    textOverflow: 'ellipsis',
+                                                                    color: 'var(--drawer-text)',
+                                                                }}
+                                                            >
+                                                                {product.name}
+                                                            </p>
+                                                            <p
+                                                                style={{
+                                                                    margin: 0,
+                                                                    fontSize: '12px',
+                                                                    fontWeight: 700,
+                                                                    color: 'var(--drawer-accent)',
+                                                                }}
+                                                            >
+                                                                ৳{product.price}
+                                                            </p>
+                                                        </div>
+                                                    </Link>
+                                                ))}
+                                            </div>
+                                            <Link
+                                                href={buildDrawerSearchSubmitHref(searchQuery) || '/shop'}
+                                                replace
+                                                onClick={(e) =>
+                                                    handleNavigateLink(
+                                                        e,
+                                                        buildDrawerSearchSubmitHref(searchQuery) || '/shop'
+                                                    )
+                                                }
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'center',
+                                                    gap: '6px',
+                                                    marginTop: '10px',
+                                                    padding: '10px 12px',
+                                                    borderRadius: '8px',
+                                                    borderTop: '1px solid var(--drawer-border)',
+                                                    color: 'var(--drawer-accent)',
+                                                    fontSize: '13px',
+                                                    fontWeight: 600,
+                                                    textDecoration: 'none',
+                                                }}
+                                            >
+                                                View all results for &ldquo;{searchQuery.trim()}&rdquo;
+                                                <ArrowRight size={14} />
+                                            </Link>
+                                        </>
+                                    ) : (
+                                        <p
+                                            style={{
+                                                margin: 0,
+                                                padding: '8px 4px',
+                                                fontSize: '13px',
+                                                color: 'var(--drawer-text-muted)',
+                                                textAlign: 'center',
+                                            }}
+                                        >
+                                            No matching products found
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Main Navigation Landmark */}
+                            <nav aria-label="Main menu">
+                                {/* Loading Skeleton when categories are actively being fetched with navigation ON (capped to ~1.5s) */}
+                                {navEnabled && navLoading && skeletonVisible && !hasLoadedLinks && (
+                                    <div aria-busy="true" aria-label="Loading categories">
+                                        {[1, 2, 3].map((idx) => (
+                                            <div
+                                                key={idx}
+                                                style={{
+                                                    height: '50px',
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    justifyContent: 'space-between',
+                                                    borderBottom: '1px solid var(--drawer-border)',
+                                                    padding: '0 8px',
+                                                }}
+                                            >
+                                                <div
+                                                    className="shimmer"
+                                                    style={{
+                                                        width: `${100 + idx * 18}px`,
+                                                        height: '14px',
+                                                        borderRadius: '6px',
+                                                        background: 'var(--drawer-surface-elevated)',
+                                                    }}
+                                                />
+                                                <div
+                                                    style={{
+                                                        width: '16px',
+                                                        height: '16px',
+                                                        borderRadius: '4px',
+                                                        background: 'var(--drawer-surface-elevated)',
+                                                    }}
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {/* Navigation Items */}
+                                {displayedLinks.map((link) => (
+                                    <MobileNavItem
+                                        key={link.name}
+                                        link={link}
+                                        isExpanded={expandedCategory === link.name}
+                                        onToggle={() => handleToggleCategory(link.name)}
+                                        onNavigate={handleNavigateLink}
+                                        pathname={pathname}
+                                        currentSearch={currentSearch}
+                                        prefersReducedMotion={Boolean(prefersReducedMotion)}
+                                    />
+                                ))}
+                            </nav>
+                        </div>
+
+                        {/* ── Zone 3: Pinned Bottom Account Footer (Safe-Area Aware) ── */}
+                        <div
+                            style={{
+                                flexShrink: 0,
+                                background: 'var(--drawer-header-bg)',
+                                borderTop: '1px solid var(--drawer-border)',
+                                padding: '14px 16px calc(16px + env(safe-area-inset-bottom, 0px))',
+                            }}
+                        >
+                            {user ? (
+                                <div>
+                                    {/* User Identity Card */}
+                                    <div
+                                        style={{
+                                            padding: '10px 12px',
+                                            background: 'var(--drawer-surface)',
+                                            borderRadius: '10px',
+                                            border: '1px solid var(--drawer-border)',
+                                            marginBottom: '10px',
                                             display: 'flex',
                                             alignItems: 'center',
                                             gap: '10px',
-                                            fontSize: '14px',
-                                            fontWeight: 600,
-                                            color: '#1a1a1a',
-                                            padding: '12px 8px',
-                                            textDecoration: 'none',
-                                            fontFamily: "'Outfit', sans-serif",
                                         }}
                                     >
-                                        <User size={16} />
-                                        My Profile
-                                    </Link>
-                                    {user.role === 'admin' && (
+                                        <div
+                                            style={{
+                                                width: '36px',
+                                                height: '36px',
+                                                borderRadius: '50%',
+                                                background: 'var(--drawer-accent)',
+                                                color: 'var(--drawer-accent-contrast)',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                fontSize: '14px',
+                                                fontWeight: 800,
+                                                flexShrink: 0,
+                                            }}
+                                        >
+                                            {userSummary.initial}
+                                        </div>
+                                        <div style={{ minWidth: 0, flex: 1 }}>
+                                            <p
+                                                style={{
+                                                    margin: 0,
+                                                    fontSize: '13px',
+                                                    color: 'var(--drawer-text)',
+                                                    fontWeight: 700,
+                                                    overflow: 'hidden',
+                                                    textOverflow: 'ellipsis',
+                                                    whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                {userSummary.displayName}
+                                            </p>
+                                            {userSummary.email && (
+                                                <p
+                                                    style={{
+                                                        margin: '1px 0 0 0',
+                                                        fontSize: '11px',
+                                                        color: 'var(--drawer-text-muted)',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {userSummary.email}
+                                                </p>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Account Links: My Account, My Orders, Wishlist */}
+                                    <div
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: '1fr 1fr',
+                                            gap: '6px',
+                                            marginBottom: '6px',
+                                        }}
+                                    >
                                         <Link
-                                            href="/admin"
-                                            onClick={onClose}
+                                            href="/account"
+                                            replace
+                                            onClick={(e) => handleNavigateLink(e, '/account')}
+                                            aria-current={
+                                                isNavHrefActive('/account', pathname, currentSearch)
+                                                    ? 'page'
+                                                    : undefined
+                                            }
+                                            className={`mobile-drawer-row ${
+                                                isNavHrefActive('/account', pathname, currentSearch)
+                                                    ? 'is-active'
+                                                    : ''
+                                            }`}
                                             style={{
                                                 display: 'flex',
                                                 alignItems: 'center',
-                                                gap: '10px',
-                                                fontSize: '14px',
+                                                gap: '8px',
+                                                minHeight: '44px',
+                                                padding: '8px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid var(--drawer-border-subtle)',
+                                                fontSize: '13px',
                                                 fontWeight: 600,
-                                                color: '#1a1a1a',
-                                                padding: '12px 8px',
                                                 textDecoration: 'none',
-                                                fontFamily: "'Outfit', sans-serif",
                                             }}
                                         >
-                                            <Sparkles size={16} />
-                                            Admin Panel
+                                            <User size={15} style={{ color: 'var(--drawer-accent)', flexShrink: 0 }} />
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                My Account
+                                            </span>
                                         </Link>
-                                    )}
+
+                                        <Link
+                                            href="/account/orders"
+                                            replace
+                                            onClick={(e) => handleNavigateLink(e, '/account/orders')}
+                                            aria-current={
+                                                isNavHrefActive('/account/orders', pathname, currentSearch)
+                                                    ? 'page'
+                                                    : undefined
+                                            }
+                                            className={`mobile-drawer-row ${
+                                                isNavHrefActive('/account/orders', pathname, currentSearch)
+                                                    ? 'is-active'
+                                                    : ''
+                                            }`}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                                minHeight: '44px',
+                                                padding: '8px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid var(--drawer-border-subtle)',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                textDecoration: 'none',
+                                            }}
+                                        >
+                                            <Package size={15} style={{ color: 'var(--drawer-accent)', flexShrink: 0 }} />
+                                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                My Orders
+                                            </span>
+                                        </Link>
+                                    </div>
+
+                                    <div
+                                        style={{
+                                            display: 'grid',
+                                            gridTemplateColumns: isAdminUser ? '1fr 1fr' : '1fr',
+                                            gap: '6px',
+                                            marginBottom: '8px',
+                                        }}
+                                    >
+                                        <Link
+                                            href="/account/wishlist"
+                                            replace
+                                            onClick={(e) => handleNavigateLink(e, '/account/wishlist')}
+                                            aria-current={
+                                                isNavHrefActive('/account/wishlist', pathname, currentSearch)
+                                                    ? 'page'
+                                                    : undefined
+                                            }
+                                            className={`mobile-drawer-row ${
+                                                isNavHrefActive('/account/wishlist', pathname, currentSearch)
+                                                    ? 'is-active'
+                                                    : ''
+                                            }`}
+                                            style={{
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'space-between',
+                                                gap: '8px',
+                                                minHeight: '44px',
+                                                padding: '8px 10px',
+                                                borderRadius: '8px',
+                                                border: '1px solid var(--drawer-border-subtle)',
+                                                fontSize: '13px',
+                                                fontWeight: 600,
+                                                textDecoration: 'none',
+                                            }}
+                                        >
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                                                <Heart size={15} style={{ color: 'var(--drawer-accent)', flexShrink: 0 }} />
+                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    Wishlist
+                                                </span>
+                                            </span>
+                                            {wishlistCount > 0 && (
+                                                <span
+                                                    style={{
+                                                        background: 'var(--drawer-accent)',
+                                                        color: 'var(--drawer-accent-contrast)',
+                                                        fontSize: '11px',
+                                                        fontWeight: 800,
+                                                        padding: '1px 7px',
+                                                        borderRadius: '9999px',
+                                                        flexShrink: 0,
+                                                    }}
+                                                >
+                                                    {wishlistCount}
+                                                </span>
+                                            )}
+                                        </Link>
+
+                                        {isAdminUser && (
+                                            <Link
+                                                href="/admin"
+                                                replace
+                                                onClick={(e) => handleNavigateLink(e, '/admin')}
+                                                className="mobile-drawer-row"
+                                                style={{
+                                                    display: 'flex',
+                                                    alignItems: 'center',
+                                                    gap: '8px',
+                                                    minHeight: '44px',
+                                                    padding: '8px 10px',
+                                                    borderRadius: '8px',
+                                                    border: '1px solid var(--drawer-border-subtle)',
+                                                    fontSize: '13px',
+                                                    fontWeight: 600,
+                                                    textDecoration: 'none',
+                                                }}
+                                            >
+                                                <Sparkles size={15} style={{ color: 'var(--drawer-accent)', flexShrink: 0 }} />
+                                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                                    Admin Panel
+                                                </span>
+                                            </Link>
+                                        )}
+                                    </div>
+
                                     <button
+                                        type="button"
+                                        aria-label="Sign out"
                                         onClick={async () => {
                                             onClose();
                                             await signOut();
+                                            router.refresh();
                                         }}
+                                        className="mobile-drawer-row"
                                         style={{
                                             display: 'flex',
                                             alignItems: 'center',
-                                            gap: '10px',
+                                            justifyContent: 'center',
+                                            gap: '8px',
                                             width: '100%',
-                                            textAlign: 'left',
-                                            fontSize: '14px',
-                                            fontWeight: 600,
+                                            minHeight: '44px',
+                                            padding: '10px 12px',
+                                            borderRadius: '8px',
+                                            background: 'var(--drawer-surface)',
+                                            border: '1px solid rgba(239, 68, 68, 0.35)',
                                             color: '#ef4444',
-                                            padding: '12px 8px',
-                                            textDecoration: 'none',
-                                            background: 'none',
-                                            border: 'none',
+                                            fontSize: '13px',
+                                            fontWeight: 600,
                                             cursor: 'pointer',
-                                            fontFamily: "'Outfit', sans-serif",
                                         }}
                                     >
-                                        <LogOut size={16} />
+                                        <LogOut size={15} />
                                         Sign Out
                                     </button>
-                                </>
+                                </div>
                             ) : (
                                 <Link
-                                    href="/auth"
-                                    onClick={onClose}
+                                    href={signInHref}
+                                    replace
+                                    onClick={(e) => handleNavigateLink(e, signInHref)}
+                                    className="mobile-drawer-cta"
                                     style={{
                                         display: 'flex',
                                         alignItems: 'center',
+                                        justifyContent: 'center',
                                         gap: '10px',
+                                        width: '100%',
+                                        minHeight: '48px',
+                                        padding: '12px 16px',
+                                        borderRadius: '10px',
                                         fontSize: '14px',
-                                        fontWeight: 600,
-                                        color: '#1a1a1a',
-                                        padding: '12px 8px',
+                                        fontWeight: 700,
+                                        letterSpacing: '0.4px',
                                         textDecoration: 'none',
-                                        fontFamily: "'Outfit', sans-serif",
+                                        textTransform: 'uppercase',
                                     }}
                                 >
-                                    <User size={16} />
+                                    <User size={18} strokeWidth={2.3} />
                                     Sign In / Register
                                 </Link>
                             )}
@@ -320,88 +953,175 @@ export default function MobileMenu({ isOpen, onClose, navLinks, allProducts }: M
     );
 }
 
-function MobileNavItem({ link, onClose }: { link: NavLink; onClose: () => void }) {
-    const [open, setOpen] = useState(false);
-    const dropdownItems = link.dropdownItems;
+interface MobileNavItemProps {
+    link: NavLink;
+    isExpanded: boolean;
+    onToggle: () => void;
+    onNavigate: (e: React.MouseEvent<HTMLAnchorElement>, targetHref: string) => void;
+    pathname: string;
+    currentSearch: string;
+    prefersReducedMotion: boolean;
+}
 
+function MobileNavItem({
+    link,
+    isExpanded,
+    onToggle,
+    onNavigate,
+    pathname,
+    currentSearch,
+    prefersReducedMotion,
+}: MobileNavItemProps) {
+    const dropdownItems = link.dropdownItems;
+    const hasSubcategories = Boolean(link.hasDropdown && dropdownItems && dropdownItems.length > 0);
+    const panelId = getCategoryPanelId(link.name);
+    const isDirectActive = isNavHrefActive(link.href, pathname, currentSearch);
+    const isGroupActive = isCategoryGroupActive(link, pathname, currentSearch);
+
+    // If the item has no subcategories, render as a direct full-row Link
+    if (!hasSubcategories) {
+        return (
+            <div style={{ borderBottom: '1px solid var(--drawer-border)', padding: '3px 0' }}>
+                <Link
+                    href={link.href}
+                    replace
+                    onClick={(e) => onNavigate(e, link.href)}
+                    aria-current={isDirectActive ? 'page' : undefined}
+                    className={`mobile-drawer-row ${isDirectActive ? 'is-active' : ''}`}
+                    style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        minHeight: '48px',
+                        padding: '11px 12px',
+                        borderRadius: '8px',
+                        fontSize: '15px',
+                        fontWeight: 600,
+                        letterSpacing: '0.2px',
+                        textDecoration: 'none',
+                    }}
+                >
+                    <span>{link.name}</span>
+                </Link>
+            </div>
+        );
+    }
+
+    // Expandable category row: full-row <button> toggles the submenu
     return (
-        <div style={{ borderBottom: '1px solid rgba(0, 0, 0, 0.05)' }}>
-            <div
+        <div style={{ borderBottom: '1px solid var(--drawer-border)', padding: '3px 0' }}>
+            <button
+                type="button"
+                onClick={onToggle}
+                aria-expanded={isExpanded}
+                aria-controls={panelId}
+                className={`mobile-drawer-row ${isExpanded || isGroupActive ? 'is-active' : ''}`}
                 style={{
+                    width: '100%',
+                    minHeight: '48px',
+                    padding: '11px 12px',
+                    borderRadius: '8px',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
+                    cursor: 'pointer',
+                    fontSize: '15px',
+                    fontWeight: 600,
+                    letterSpacing: '0.2px',
+                    textAlign: 'left',
+                    color: isExpanded || isGroupActive ? 'var(--drawer-accent)' : 'var(--drawer-text)',
                 }}
             >
-                <Link
-                    href={link.href}
-                    onClick={onClose}
+                <span>{link.name}</span>
+                <ChevronDown
+                    size={18}
                     style={{
-                        flex: 1,
-                        fontSize: '14px',
-                        fontWeight: 600,
-                        color: '#1a1a1a',
-                        padding: '14px 8px',
-                        textDecoration: 'none',
-                        letterSpacing: '0.2px',
-                        fontFamily: "'Outfit', sans-serif",
+                        color: 'var(--drawer-accent)',
+                        flexShrink: 0,
+                        transition: prefersReducedMotion ? 'none' : 'transform 0.2s ease',
+                        transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
                     }}
-                >
-                    {link.name}
-                </Link>
-                {link.hasDropdown && (
-                    <button
-                        onClick={() => setOpen(!open)}
+                />
+            </button>
+
+            <AnimatePresence initial={false}>
+                {isExpanded && dropdownItems && (
+                    <motion.div
+                        id={panelId}
+                        role="region"
+                        aria-label={`${link.name} subcategories`}
+                        initial={prefersReducedMotion ? { opacity: 1 } : { height: 0, opacity: 0 }}
+                        animate={prefersReducedMotion ? { opacity: 1 } : { height: 'auto', opacity: 1 }}
+                        exit={prefersReducedMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                        transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.2, ease: 'easeOut' }}
                         style={{
-                            background: 'none',
-                            border: 'none',
-                            color: '#1a1a1a',
-                            padding: '14px 12px',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            alignItems: 'center',
+                            overflow: 'hidden',
+                            padding: '4px 0 8px 8px',
                         }}
                     >
-                        <ChevronDown
-                            size={16}
+                        <div
                             style={{
-                                transition: 'transform 0.2s ease',
-                                transform: open ? 'rotate(180deg)' : 'rotate(0deg)',
-                                color: '#1a1a1a',
+                                background: 'var(--drawer-surface)',
+                                borderLeft: '2px solid var(--drawer-accent)',
+                                borderRadius: '0 10px 10px 0',
+                                overflow: 'hidden',
                             }}
-                        />
-                    </button>
-                )}
-            </div>
-
-            <AnimatePresence>
-                {open && dropdownItems && (
-                    <motion.div
-                        initial={{ height: 0, opacity: 0 }}
-                        animate={{ height: 'auto', opacity: 1 }}
-                        exit={{ height: 0, opacity: 0 }}
-                        transition={{ duration: 0.2, ease: 'easeOut' }}
-                        style={{ overflow: 'hidden', background: '#f8f9fa', borderRadius: '8px', marginBottom: '12px' }}
-                    >
-                        {dropdownItems.map((item, idx) => (
+                        >
+                            {/* "View all <Category>" Link */}
                             <Link
-                                key={idx}
-                                href={item.href}
-                                onClick={onClose}
+                                href={link.href}
+                                replace
+                                onClick={(e) => onNavigate(e, link.href)}
+                                aria-current={isDirectActive ? 'page' : undefined}
+                                className={`mobile-drawer-sublink ${isDirectActive ? 'is-active' : ''}`}
                                 style={{
-                                    display: 'block',
-                                    fontSize: '13px',
-                                    fontWeight: 500,
-                                    color: '#555',
-                                    padding: '10px 16px',
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    minHeight: '44px',
+                                    padding: '10px 14px',
+                                    fontSize: '13.5px',
+                                    fontWeight: 600,
+                                    color: 'var(--drawer-accent)',
                                     textDecoration: 'none',
-                                    fontFamily: "'Inter', sans-serif",
-                                    borderBottom: idx < dropdownItems.length - 1 ? '1px solid rgba(0,0,0,0.03)' : 'none',
+                                    borderBottom: '1px solid var(--drawer-border)',
                                 }}
                             >
-                                {item.name}
+                                <span>{getViewAllCategoryLabel(link.name)}</span>
+                                <ArrowRight size={14} style={{ flexShrink: 0 }} />
                             </Link>
-                        ))}
+
+                            {/* Real Subcategory Links */}
+                            {dropdownItems.map((item, idx) => {
+                                const isSubActive = isNavHrefActive(item.href, pathname, currentSearch);
+                                return (
+                                    <Link
+                                        key={`${item.name}-${idx}`}
+                                        href={item.href}
+                                        replace
+                                        onClick={(e) => onNavigate(e, item.href)}
+                                        aria-current={isSubActive ? 'page' : undefined}
+                                        className={`mobile-drawer-sublink ${isSubActive ? 'is-active' : ''}`}
+                                        style={{
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'space-between',
+                                            minHeight: '44px',
+                                            padding: '10px 14px',
+                                            fontSize: '13.5px',
+                                            fontWeight: isSubActive ? 600 : 500,
+                                            textDecoration: 'none',
+                                            borderBottom:
+                                                idx < dropdownItems.length - 1
+                                                    ? '1px solid var(--drawer-border-subtle)'
+                                                    : 'none',
+                                        }}
+                                    >
+                                        <span>{item.name}</span>
+                                    </Link>
+                                );
+                            })}
+                        </div>
                     </motion.div>
                 )}
             </AnimatePresence>

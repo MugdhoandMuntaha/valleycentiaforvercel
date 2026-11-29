@@ -90,7 +90,7 @@ class BackgroundJobQueue {
             });
         });
 
-        // 2. Inventory Sync Handler (verifies depleted stock thresholds)
+        // 2. Inventory Sync Handler (verifies depleted stock thresholds and refreshes storefront cache)
         this.registerHandler('INVENTORY_SYNC', async (data: InventorySyncData) => {
             await connectToDatabase();
             const validIds = data.productIds
@@ -99,12 +99,29 @@ class BackgroundJobQueue {
 
             if (!validIds.length) return;
 
-            const products = await Product.find({ _id: { $in: validIds } }).select('stockQuantity lowStockThreshold inStock').lean();
+            const products = await Product.find({ _id: { $in: validIds } }).select('slug stockQuantity lowStockThreshold inStock').lean();
             for (const p of products) {
                 const shouldBeInStock = (p.stockQuantity || 0) > 0;
                 if (p.inStock !== shouldBeInStock) {
                     await Product.updateOne({ _id: p._id }, { $set: { inStock: shouldBeInStock } });
                 }
+            }
+
+            try {
+                const { revalidateTag, revalidatePath } = await import('next/cache');
+                const revalidateTagFn = revalidateTag as unknown as (tag: string, profile?: string | { expire?: number }) => void;
+                revalidateTagFn('products', { expire: 0 });
+                revalidateTagFn('sections', { expire: 0 });
+                revalidatePath('/');
+                revalidatePath('/shop');
+                for (const p of products) {
+                    if (p.slug) {
+                        revalidateTagFn(`product:${p.slug}`, { expire: 0 });
+                        revalidatePath(`/product/${p.slug}`);
+                    }
+                }
+            } catch {
+                // Safe no-op outside Next.js server request runtime (e.g. unit tests)
             }
         });
 
@@ -194,7 +211,9 @@ class BackgroundJobQueue {
             }
 
             this.isProcessing = false;
-            if (this.queue.length > 0) {
+            const checkNow = new Date();
+            const hasReadyJobs = this.queue.some(j => !j.nextRunAt || j.nextRunAt <= checkNow);
+            if (hasReadyJobs) {
                 this.processNext();
             }
         });

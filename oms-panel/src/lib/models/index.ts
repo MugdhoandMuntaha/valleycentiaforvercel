@@ -22,13 +22,21 @@ export { default as JobApplication } from './JobApplication';
 export { default as CompanyTimeline } from './CompanyTimeline';
 export { default as CompanyValue } from './CompanyValue';
 export { default as Perk } from './Perk';
+export { default as PromoBanner } from './PromoBanner';
+export { default as CourierEvent } from './CourierEvent';
+export { default as CustomerRisk } from './CustomerRisk';
+export { default as NotificationTemplate } from './NotificationTemplate';
+export { default as NotificationLog } from './NotificationLog';
+export { default as OmsAgent } from './OmsAgent';
 export { default as SiteSetting } from './SiteSetting';
 export { default as AboutContent } from './AboutContent';
 export { default as AuditLog } from './AuditLog';
 export { default as Guest } from './Guest';
+export { default as BlockedEntity } from './BlockedEntity';
 
 // Re-export interfaces
 export type { IUser, UserRole, UserStatus, IUserStatusHistory } from './User';
+export type { IBlockedEntity, BlockedEntityType, BlockAction } from './BlockedEntity';
 export type { IGuest, IGuestAddress, IGuestChangeHistory, IGuestOrderMetadata } from './Guest';
 export type { IAuditLog, AuditAction } from './AuditLog';
 export type { IProduct } from './Product';
@@ -44,3 +52,4 @@ export type { INavLink } from './NavLink';
 export type { IVisibleChange } from './VisibleChange';
 export type { ISiteSetting } from './SiteSetting';
 export type { IAboutContent } from './AboutContent';
+export type { IPromoBanner } from './PromoBanner';

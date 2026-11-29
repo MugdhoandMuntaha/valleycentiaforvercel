@@ -29,6 +29,7 @@ const emptyForm: SectionFormData = {
 export default function AdminSectionsPage() {
     const [sections, setSections] = useState<AdminSection[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
 
     const [modalOpen, setModalOpen] = useState(false);
@@ -56,9 +57,16 @@ export default function AdminSectionsPage() {
 
     async function loadSections() {
         setLoading(true);
-        const data = await getAdminSections();
-        setSections(data);
-        setLoading(false);
+        setLoadError(null);
+        try {
+            const data = await getAdminSections();
+            setSections(data);
+        } catch (err: any) {
+            console.error('Failed to load sections:', err);
+            setLoadError(err?.message || 'Failed to load sections');
+        } finally {
+            setLoading(false);
+        }
     }
 
     const filtered = useMemo(() => {
@@ -127,11 +135,16 @@ export default function AdminSectionsPage() {
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteSection(deleteTarget.id);
-        if (error) { alert('Error deleting section: ' + error); }
-        else { setSections(prev => prev.filter(s => s.id !== deleteTarget.id)); }
-        setDeleting(false);
-        setDeleteTarget(null);
+        try {
+            const { error } = await deleteSection(deleteTarget.id);
+            if (error) { alert('Error deleting section: ' + error); }
+            else { setSections(prev => prev.filter(s => s.id !== deleteTarget.id)); }
+        } catch (err: any) {
+            alert('Error deleting section: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
+        }
     }
 
     async function toggleActive(sec: AdminSection) {
@@ -139,21 +152,26 @@ export default function AdminSectionsPage() {
         // Optimistic update
         setSections(prev => prev.map(s => s.id === sec.id ? { ...s, is_active: nextActive } : s));
 
-        const { error } = await updateSection(sec.id, {
-            section_type: sec.section_type,
-            title: sec.title,
-            subtitle: sec.subtitle || '',
-            badge_text: sec.badge_text || '',
-            cta_text: sec.cta_text || '',
-            cta_link: sec.cta_link || '',
-            background_color: sec.background_color || '',
-            is_active: nextActive,
-            sort_order: sec.sort_order,
-        });
+        try {
+            const { error } = await updateSection(sec.id, {
+                section_type: sec.section_type,
+                title: sec.title,
+                subtitle: sec.subtitle || '',
+                badge_text: sec.badge_text || '',
+                cta_text: sec.cta_text || '',
+                cta_link: sec.cta_link || '',
+                background_color: sec.background_color || '',
+                is_active: nextActive,
+                sort_order: sec.sort_order,
+            });
 
-        if (error) {
-            alert('Error updating status: ' + error);
-            await loadSections(); // Revert on error
+            if (error) {
+                alert('Error updating status: ' + error);
+                await loadSections(); // Revert on error
+            }
+        } catch (err) {
+            alert('Error updating status: ' + (err instanceof Error ? err.message : 'Unexpected error'));
+            await loadSections();
         }
     }
 
@@ -212,6 +230,26 @@ export default function AdminSectionsPage() {
 
     return (
         <div>
+            {loadError && (
+                <div style={{
+                    padding: '12px 16px', marginBottom: 16, borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#fca5a5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                    fontSize: 13,
+                }}>
+                    <span>{loadError}</span>
+                    <button
+                        type="button"
+                        onClick={() => void loadSections()}
+                        style={{
+                            padding: '5px 12px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)',
+                            background: 'transparent', color: '#fecaca', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                        }}
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
             {/* Header */}
             <div style={{
                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -604,6 +642,7 @@ export default function AdminSectionsPage() {
                     </div>
                 </div>
             )}
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

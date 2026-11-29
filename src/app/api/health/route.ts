@@ -58,11 +58,12 @@ export async function GET() {
             }
         );
     } catch (err) {
+        console.error('[GET /api/health] Health check failed:', err);
         return NextResponse.json(
             {
                 status: 'unhealthy',
                 timestamp: new Date().toISOString(),
-                error: err instanceof Error ? err.message : 'Health check failed',
+                error: 'Service unavailable',
             },
             { status: 503 }
         );

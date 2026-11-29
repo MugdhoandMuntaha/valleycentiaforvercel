@@ -39,13 +39,14 @@ export default function ReviewImageGalleryModal({
 
     // Synchronous state refs for touch & key events
     const currentIndexRef = useRef(currentIndex);
-    currentIndexRef.current = currentIndex;
-
     const imagesRef = useRef(images);
-    imagesRef.current = images;
-
     const loopRef = useRef(loop);
-    loopRef.current = loop;
+
+    useEffect(() => {
+        currentIndexRef.current = currentIndex;
+        imagesRef.current = images;
+        loopRef.current = loop;
+    }, [currentIndex, images, loop]);
 
     const isDraggingRef = useRef(false);
     const touchStartXRef = useRef(0);

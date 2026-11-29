@@ -24,17 +24,18 @@ function AuthPageContent() {
     const [showPassword, setShowPassword] = useState(false);
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const { user, signIn } = useAuth();
+    const { user, role, signIn } = useAuth();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const redirectTo = searchParams.get('redirect') || '/admin';
+    const rawRedirect = searchParams.get('redirect') || '/admin';
+    const redirectTo = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/admin';
 
-    // Redirect if already logged in
+    // Redirect if already logged in with admin privileges
     useEffect(() => {
-        if (user) {
+        if (user && (role === 'admin' || role === 'superadmin')) {
             router.push(redirectTo);
         }
-    }, [user, router, redirectTo]);
+    }, [user, role, router, redirectTo]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();

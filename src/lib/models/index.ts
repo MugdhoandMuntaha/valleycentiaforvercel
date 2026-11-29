@@ -22,15 +22,18 @@ export { default as JobApplication } from './JobApplication';
 export { default as CompanyTimeline } from './CompanyTimeline';
 export { default as CompanyValue } from './CompanyValue';
 export { default as Perk } from './Perk';
+export { default as PromoBanner } from './PromoBanner';
 export { default as SiteSetting } from './SiteSetting';
 export { default as AboutContent } from './AboutContent';
 export { default as AuditLog } from './AuditLog';
 export { default as Guest } from './Guest';
+export { default as RewardTransaction } from './RewardTransaction';
 
 // Re-export interfaces
 export type { IUser, UserRole, UserStatus, IUserStatusHistory } from './User';
 export type { IGuest, IGuestAddress, IGuestChangeHistory, IGuestOrderMetadata } from './Guest';
 export type { IAuditLog, AuditAction } from './AuditLog';
+export type { IRewardTransaction, RewardTransactionType } from './RewardTransaction';
 export type { IProduct } from './Product';
 export type { IBrand } from './Brand';
 export type { ICategory } from './Category';
@@ -44,3 +47,4 @@ export type { INavLink } from './NavLink';
 export type { IVisibleChange } from './VisibleChange';
 export type { ISiteSetting } from './SiteSetting';
 export type { IAboutContent } from './AboutContent';
+export type { IPromoBanner } from './PromoBanner';

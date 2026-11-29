@@ -14,6 +14,24 @@ export interface SavedScrollState {
 const STORAGE_PREFIX = 'vc_scroll_';
 const PATH_STORAGE_PREFIX = 'vc_scroll_path_';
 
+let overlayHistoryBackCount = 0;
+
+/**
+ * Notify scroll restoration that an overlay is calling window.history.back() programmatically
+ * so the resulting popstate event does not misclassify the next forward route change.
+ */
+export function markOverlayHistoryBack(): void {
+    overlayHistoryBackCount++;
+}
+
+export function consumeOverlayHistoryBack(): boolean {
+    if (overlayHistoryBackCount > 0) {
+        overlayHistoryBackCount--;
+        return true;
+    }
+    return false;
+}
+
 /**
  * Returns a unique key for the current browser history state entry.
  * Attaches a stable `__vc_key` so history entries with the same URL
@@ -98,10 +116,19 @@ export function restoreInnerContainers(containers?: Record<string, { top: number
     if (!containers || typeof document === 'undefined') return;
 
     Object.entries(containers).forEach(([key, { top, left }]) => {
-        const el = document.querySelector<HTMLElement>(`[data-preserve-scroll="${key}"], .${key}`);
-        if (el) {
-            if (typeof top === 'number' && top > 0) el.scrollTop = top;
-            if (typeof left === 'number' && left > 0) el.scrollLeft = left;
+        try {
+            const safeKey =
+                typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+                    ? CSS.escape(key)
+                    : key.replace(/[^a-zA-Z0-9_-]/g, '');
+            if (!safeKey) return;
+            const el = document.querySelector<HTMLElement>(`[data-preserve-scroll="${safeKey}"], .${safeKey}`);
+            if (el) {
+                if (typeof top === 'number' && top > 0) el.scrollTop = top;
+                if (typeof left === 'number' && left > 0) el.scrollLeft = left;
+            }
+        } catch {
+            // Ignore malformed selector keys
         }
     });
 }
@@ -151,6 +178,9 @@ export function useScrollRestoration() {
         };
 
         const handlePopState = () => {
+            if (consumeOverlayHistoryBack()) {
+                return;
+            }
             isPopStateRef.current = true;
         };
 
@@ -326,7 +356,7 @@ export function useScrollRestoration() {
                         clearInterval(hashTimer);
                     }
                 }, 50);
-                return;
+                return () => clearInterval(hashTimer);
             }
         }
 

@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/mongodb';
 import User from '@/lib/models/User';
+import { sanitizeNoSql } from '@/lib/sanitize';
 
 export async function PATCH(req: NextRequest) {
     try {
@@ -12,7 +13,12 @@ export async function PATCH(req: NextRequest) {
         }
 
         const userId = (session.user as Record<string, unknown>).id as string;
-        const updates = await req.json();
+        const rawUpdates = await req.json();
+        const updates = sanitizeNoSql(rawUpdates) as Record<string, unknown>;
+
+        if (!updates || typeof updates !== 'object') {
+            return NextResponse.json({ error: 'Invalid request payload' }, { status: 400 });
+        }
 
         await connectToDatabase();
 
@@ -20,17 +26,37 @@ export async function PATCH(req: NextRequest) {
         if (!user) {
             return NextResponse.json({ error: 'User not found' }, { status: 404 });
         }
+        if (user.status === 'suspended') {
+            return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
+        }
 
-        // Apply profile updates
-        if (updates.full_name !== undefined) user.fullName = updates.full_name;
-        if (updates.display_name !== undefined) user.displayName = updates.display_name;
-        if (updates.phone !== undefined) user.phone = updates.phone;
-        if (updates.avatar_url !== undefined) user.avatarUrl = updates.avatar_url;
-        if (updates.date_of_birth !== undefined) user.dateOfBirth = updates.date_of_birth;
-        if (updates.gender !== undefined) user.gender = updates.gender;
+        const stringFields: Array<[string, 'fullName' | 'displayName' | 'phone' | 'avatarUrl' | 'dateOfBirth' | 'gender']> = [
+            ['full_name', 'fullName'],
+            ['display_name', 'displayName'],
+            ['phone', 'phone'],
+            ['avatar_url', 'avatarUrl'],
+            ['date_of_birth', 'dateOfBirth'],
+            ['gender', 'gender'],
+        ];
+
+        for (const [payloadKey, modelKey] of stringFields) {
+            const val = updates[payloadKey];
+            if (val !== undefined) {
+                if (val !== null && typeof val !== 'string') {
+                    return NextResponse.json({ error: `Invalid value for ${payloadKey}` }, { status: 400 });
+                }
+                (user as unknown as Record<string, unknown>)[modelKey] = typeof val === 'string' ? val.trim() : null;
+            }
+        }
 
         // Apply password update if provided
         if (updates.password !== undefined) {
+            if (typeof updates.password !== 'string' || updates.password.length < 8 || updates.password.length > 128) {
+                return NextResponse.json(
+                    { error: 'Password must be a string between 8 and 128 characters' },
+                    { status: 400 }
+                );
+            }
             user.password = updates.password;
         }
 
@@ -57,6 +83,9 @@ export async function GET() {
 
         if (!user) {
             return NextResponse.json({ error: 'User not found' }, { status: 404 });
+        }
+        if (user.status === 'suspended') {
+            return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
         }
 
         return NextResponse.json({

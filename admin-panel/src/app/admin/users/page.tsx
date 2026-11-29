@@ -8,10 +8,8 @@ import {
     MapPin, Star, History, Smartphone, Mail, UserCheck
 } from 'lucide-react';
 import {
-    getAdminUsers, getAdminGuests, getUserProfileDetails, getGuestProfileDetails,
     suspendUser, reactivateUser, suspendGuest, reactivateGuest, exportCustomerData, anonymizeCustomer,
-    AdminUserRow, AdminGuestRow, UserProfileDetails, GuestProfileDetails,
-    AdminUsersFilter, AdminGuestsFilter
+    AdminUserRow, AdminGuestRow, UserProfileDetails, GuestProfileDetails
 } from '@/lib/db/adminQueries';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 
@@ -49,7 +47,7 @@ export default function AdminUsersPage() {
     const [modalDataGuest, setModalDataGuest] = useState<GuestProfileDetails | null>(null);
     const [modalLoading, setModalLoading] = useState(false);
     const [modalError, setModalError] = useState<string | null>(null);
-    const [modalSubTab, setModalSubTab] = useState<'info' | 'addresses' | 'orders' | 'reviews' | 'history' | 'audit'>('info');
+    const [modalSubTab, setModalSubTab] = useState<'info' | 'addresses' | 'orders' | 'reviews' | 'rewards' | 'history' | 'audit'>('info');
 
     // Action dialog state
     const [actionLoading, setActionLoading] = useState(false);
@@ -78,7 +76,7 @@ export default function AdminUsersPage() {
             if (dateTo) params.set('dateTo', dateTo);
 
             const res = await fetch(`/api/admin/users?${params.toString()}`);
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 throw new Error(data.error || `HTTP ${res.status}: Failed to load users`);
             }
@@ -112,7 +110,7 @@ export default function AdminUsersPage() {
             if (dateTo) params.set('dateTo', dateTo);
 
             const res = await fetch(`/api/admin/guests?${params.toString()}`);
-            const data = await res.json();
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 throw new Error(data.error || `HTTP ${res.status}: Failed to load guests`);
             }
@@ -137,18 +135,19 @@ export default function AdminUsersPage() {
     }, [activeTab, loadUsers, loadGuests]);
 
     // Open User Modal via real API endpoint
-    const handleOpenUserModal = async (id: string) => {
+    const handleOpenUserModal = async (id: string, preserveMessage = false) => {
         setSelectedUserId(id);
         setSelectedGuestId(null);
         setModalLoading(true);
         setModalError(null);
         setModalSubTab('info');
         setShowSuspendInput(false);
-        setActionMessage(null);
+        setSuspendReason('');
+        if (!preserveMessage) setActionMessage(null);
 
         try {
-            const res = await fetch(`/api/admin/users/${id}`);
-            const data = await res.json();
+            const res = await fetch(`/api/admin/users/${encodeURIComponent(id)}`);
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 throw new Error(data.error || `HTTP ${res.status}: Could not load user profile`);
             }
@@ -168,11 +167,12 @@ export default function AdminUsersPage() {
         setModalError(null);
         setModalSubTab('info');
         setShowSuspendInput(false);
+        setSuspendReason('');
         setActionMessage(null);
 
         try {
-            const res = await fetch(`/api/admin/guests/${id}`);
-            const data = await res.json();
+            const res = await fetch(`/api/admin/guests/${encodeURIComponent(id)}`);
+            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
                 throw new Error(data.error || `HTTP ${res.status}: Could not load guest profile`);
             }
@@ -190,6 +190,7 @@ export default function AdminUsersPage() {
         setModalDataGuest(null);
         setModalError(null);
         setShowSuspendInput(false);
+        setSuspendReason('');
         setActionMessage(null);
     };
 
@@ -263,6 +264,7 @@ export default function AdminUsersPage() {
                         status_history: [{ status: 'suspended', note: suspendReason || 'Violation of terms', changed_by: 'admin', created_at: new Date().toISOString() }, ...prev.status_history]
                     } : null);
                     setShowSuspendInput(false);
+                    setSuspendReason('');
                     loadUsers();
                 } else {
                     const res = await reactivateUser(selectedUserId, 'Reactivated by admin');
@@ -290,6 +292,7 @@ export default function AdminUsersPage() {
                         guest: { ...prev.guest, status: 'suspended' }
                     } : null);
                     setShowSuspendInput(false);
+                    setSuspendReason('');
                     loadGuests();
                 } else {
                     const res = await reactivateGuest(selectedGuestId, 'Reactivated by admin');
@@ -341,7 +344,7 @@ export default function AdminUsersPage() {
             const res = await anonymizeCustomer(selectedUserId);
             if (res.error) throw new Error(res.error);
             setActionMessage({ text: 'Customer anonymized successfully', type: 'success' });
-            handleOpenUserModal(selectedUserId);
+            await handleOpenUserModal(selectedUserId, true);
             loadUsers();
         } catch (err) {
             setActionMessage({ text: err instanceof Error ? err.message : 'Anonymize failed', type: 'error' });
@@ -406,7 +409,7 @@ export default function AdminUsersPage() {
                         type="text"
                         placeholder="Search by name, email, or phone..."
                         value={searchTerm}
-                        onChange={e => setSearchTerm(e.target.value)}
+                        onChange={e => { setSearchTerm(e.target.value); setUserPage(1); setGuestPage(1); }}
                         style={{
                             width: '100%', padding: '9px 12px 9px 36px', background: 'var(--color-bg-tertiary)',
                             border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
@@ -419,7 +422,7 @@ export default function AdminUsersPage() {
                 <div>
                     <select
                         value={statusFilter}
-                        onChange={e => setStatusFilter(e.target.value as 'all' | 'active' | 'suspended')}
+                        onChange={e => { setStatusFilter(e.target.value as 'all' | 'active' | 'suspended'); setUserPage(1); setGuestPage(1); }}
                         style={{
                             width: '100%', padding: '9px 12px', background: 'var(--color-bg-tertiary)',
                             border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
@@ -436,7 +439,7 @@ export default function AdminUsersPage() {
                 <div>
                     <select
                         value={hasOrdersFilter}
-                        onChange={e => setHasOrdersFilter(e.target.value as 'all' | 'yes' | 'no')}
+                        onChange={e => { setHasOrdersFilter(e.target.value as 'all' | 'yes' | 'no'); setUserPage(1); setGuestPage(1); }}
                         style={{
                             width: '100%', padding: '9px 12px', background: 'var(--color-bg-tertiary)',
                             border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
@@ -454,7 +457,7 @@ export default function AdminUsersPage() {
                     <input
                         type="date"
                         value={dateFrom}
-                        onChange={e => setDateFrom(e.target.value)}
+                        onChange={e => { setDateFrom(e.target.value); setUserPage(1); setGuestPage(1); }}
                         placeholder="From date"
                         style={{
                             width: '100%', padding: '9px 12px', background: 'var(--color-bg-tertiary)',
@@ -469,7 +472,7 @@ export default function AdminUsersPage() {
                     <input
                         type="date"
                         value={dateTo}
-                        onChange={e => setDateTo(e.target.value)}
+                        onChange={e => { setDateTo(e.target.value); setUserPage(1); setGuestPage(1); }}
                         placeholder="To date"
                         style={{
                             width: '100%', padding: '9px 12px', background: 'var(--color-bg-tertiary)',
@@ -755,6 +758,7 @@ export default function AdminUsersPage() {
                                 { key: 'orders', label: `Orders (${selectedUserId ? modalDataUser?.orders.length || 0 : modalDataGuest?.orders.length || 0})` },
                                 ...(selectedUserId ? [
                                     { key: 'reviews', label: `Reviews (${modalDataUser?.reviews.length || 0})` },
+                                    { key: 'rewards', label: `Rewards (${modalDataUser?.rewards?.points || 0} pts)` },
                                     { key: 'history', label: 'Status History' },
                                     { key: 'audit', label: 'Audit Trail' },
                                 ] : [
@@ -837,6 +841,17 @@ export default function AdminUsersPage() {
                                                         {selectedUserId ? (modalDataUser?.user.phone || 'Not linked') : modalDataGuest?.guest.phone}
                                                     </div>
                                                 </div>
+                                                {selectedUserId && modalDataUser?.rewards && (
+                                                    <div style={statBoxStyle}>
+                                                        <div style={statLabelStyle}>Rewards Tier & Balance</div>
+                                                        <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--color-accent)' }}>
+                                                            {modalDataUser.rewards.tier}
+                                                            <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--color-text-muted)', marginLeft: 6 }}>
+                                                                ({modalDataUser.rewards.points.toLocaleString()} pts)
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                )}
                                             </div>
 
                                             {/* Details list */}
@@ -853,8 +868,22 @@ export default function AdminUsersPage() {
                                                         <span style={{ color: 'var(--color-text-muted)' }}>Phone (Full):</span>{' '}
                                                         {(selectedUserId ? modalDataUser?.user.phone : modalDataGuest?.guest.phone) || '—'}
                                                     </div>
-                                                    <div><span style={{ color: 'var(--color-text-muted)' }}>Created / First Seen:</span> {new Date(selectedUserId ? modalDataUser?.user.registered_date! : modalDataGuest?.guest.first_seen!).toLocaleString()}</div>
-                                                    <div><span style={{ color: 'var(--color-text-muted)' }}>Last Activity:</span> {new Date(selectedUserId ? (modalDataUser?.user.last_login || modalDataUser?.user.registered_date!) : modalDataGuest?.guest.last_seen!).toLocaleString()}</div>
+                                                    <div>
+                                                        <span style={{ color: 'var(--color-text-muted)' }}>Created / First Seen:</span>{' '}
+                                                        {(() => {
+                                                            const createdRaw = selectedUserId ? modalDataUser?.user.registered_date : modalDataGuest?.guest.first_seen;
+                                                            return createdRaw ? new Date(createdRaw).toLocaleString() : '—';
+                                                        })()}
+                                                    </div>
+                                                    <div>
+                                                        <span style={{ color: 'var(--color-text-muted)' }}>Last Activity:</span>{' '}
+                                                        {(() => {
+                                                            const lastActivityRaw = selectedUserId
+                                                                ? (modalDataUser?.user.last_login || modalDataUser?.user.registered_date)
+                                                                : modalDataGuest?.guest.last_seen;
+                                                            return lastActivityRaw ? new Date(lastActivityRaw).toLocaleString() : '—';
+                                                        })()}
+                                                    </div>
                                                     {selectedUserId && (
                                                         <>
                                                             <div><span style={{ color: 'var(--color-text-muted)' }}>Provider:</span> {modalDataUser?.user.provider}</div>
@@ -970,6 +999,48 @@ export default function AdminUsersPage() {
                                                         <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{r.body}</div>
                                                         <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 8 }}>
                                                             Submitted: {new Date(r.created_at).toLocaleDateString()} • {r.helpful_count} found helpful • {r.report_count} reports
+                                                        </div>
+                                                    </div>
+                                                ))
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Sub-tab: Rewards (Registered only) */}
+                                    {modalSubTab === 'rewards' && modalDataUser && (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                                            <div style={{ background: 'var(--color-bg-tertiary)', padding: 16, borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                <div>
+                                                    <div style={{ fontSize: 12, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: 0.8 }}>Current Membership Tier</div>
+                                                    <div style={{ fontSize: 18, fontWeight: 700, color: 'var(--color-accent)', marginTop: 4 }}>
+                                                        {modalDataUser.rewards?.tier || 'Bronze'}
+                                                    </div>
+                                                </div>
+                                                <div style={{ textAlign: 'right' }}>
+                                                    <div style={{ fontSize: 12, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: 0.8 }}>Lifetime Balance</div>
+                                                    <div style={{ fontSize: 18, fontWeight: 700, color: '#22c55e', marginTop: 4 }}>
+                                                        {(modalDataUser.rewards?.points || 0).toLocaleString()} pts
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                                                Reward Transactions & Ledger
+                                            </div>
+
+                                            {(!modalDataUser.rewards?.transactions || modalDataUser.rewards.transactions.length === 0) ? (
+                                                <div style={{ color: 'var(--color-text-muted)', textAlign: 'center', padding: 24 }}>No rewards transactions recorded.</div>
+                                            ) : (
+                                                modalDataUser.rewards.transactions.map(tx => (
+                                                    <div key={tx.id} style={{ background: 'var(--color-bg-tertiary)', padding: 12, borderRadius: 'var(--radius-md)', fontSize: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                        <div>
+                                                            <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{tx.description}</div>
+                                                            <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 2 }}>
+                                                                {new Date(tx.created_at).toLocaleString()} • Type: {tx.type}
+                                                            </div>
+                                                        </div>
+                                                        <div style={{ fontSize: 14, fontWeight: 700, color: tx.points >= 0 ? '#22c55e' : '#ef4444' }}>
+                                                            {tx.points >= 0 ? `+${tx.points}` : tx.points} pts
                                                         </div>
                                                     </div>
                                                 ))
@@ -1102,6 +1173,7 @@ export default function AdminUsersPage() {
                     </div>
                 </div>
             )}
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

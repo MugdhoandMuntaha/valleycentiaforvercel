@@ -6,9 +6,10 @@ import HomepageSection from '@/lib/models/HomepageSection';
 import Brand from '@/lib/models/Brand';
 import Product from '@/lib/models/Product';
 import VisibleChange from '@/lib/models/VisibleChange';
+import PromoBanner from '@/lib/models/PromoBanner';
 import { safeCache } from '@/lib/cache';
 import { toProductCard, resolveCouponMap, calculateProductPricing } from './helpers';
-import type { HeroSlideData, BrandData, HomepageSectionData, SectionProductCard, VisibleChangeItem } from './types';
+import type { HeroSlideData, PromoBannerData, BrandData, HomepageSectionData, SectionProductCard, VisibleChangeItem } from './types';
 
 // ============================================================================
 // HERO SLIDES
@@ -18,28 +19,67 @@ const fetchHeroSlides = async (): Promise<HeroSlideData[]> => {
     await connectToDatabase();
     const slides = await HeroSlide.find({ isActive: true }).sort('sortOrder').lean();
 
-    return slides.map(s => ({
-        id: String(s._id),
-        title: s.title,
-        subtitle: s.subtitle,
-        cta_text: s.ctaText,
-        cta_link: s.ctaLink,
-        image_url: s.imageUrl,
-        mobile_image_url: s.mobileImageUrl || null,
-        image_alt: s.imageAlt,
-        background_color: s.backgroundColor,
-        text_color: s.textColor,
-    }));
+    return slides
+        .filter(s => Boolean(s.imageUrl || s.mobileImageUrl || s.videoUrl || s.mobileVideoUrl))
+        .map(s => ({
+            id: String(s._id),
+            title: s.title,
+            subtitle: s.subtitle,
+            cta_text: s.ctaText,
+            cta_link: s.ctaLink,
+            image_url: s.imageUrl || null,
+            mobile_image_url: s.mobileImageUrl || null,
+            video_url: s.videoUrl || null,
+            video_poster_url: s.videoPosterUrl || null,
+            mobile_video_url: s.mobileVideoUrl || null,
+            image_alt: s.imageAlt,
+            background_color: s.backgroundColor,
+            text_color: s.textColor,
+        }));
 };
 
 const cachedHeroSlides = safeCache(
     fetchHeroSlides,
-    ['hero-slides-active'],
+    ['hero-slides-active:v2'],
     { tags: ['hero'], revalidate: 3600 }
 );
 
 export async function getHeroSlides(): Promise<HeroSlideData[]> {
     return cachedHeroSlides();
+}
+
+// ============================================================================
+// PROMO BANNERS
+// ============================================================================
+
+const fetchPromoBanners = async (): Promise<PromoBannerData[]> => {
+    await connectToDatabase();
+    const banners = await PromoBanner.find({ isActive: true }).sort('position').lean();
+
+    return banners
+        .filter(b => Boolean(b.imageUrl || b.mobileImageUrl || b.videoUrl))
+        .map(b => ({
+            id: String(b._id),
+            position: b.position,
+            title: b.title,
+            image_url: b.imageUrl || null,
+            mobile_image_url: b.mobileImageUrl || null,
+            video_url: b.videoUrl || null,
+            video_poster_url: b.videoPosterUrl || null,
+            link_url: b.linkUrl || null,
+            alt_text: b.altText || b.title,
+            is_active: b.isActive,
+        }));
+};
+
+const cachedPromoBanners = safeCache(
+    fetchPromoBanners,
+    ['promo-banners-active:v1'],
+    { tags: ['promo-banners'], revalidate: 3600 }
+);
+
+export async function getPromoBanners(): Promise<PromoBannerData[]> {
+    return cachedPromoBanners();
 }
 
 // ============================================================================
@@ -139,8 +179,9 @@ const fetchHomepageSections = async (): Promise<HomepageSectionData[]> => {
 
 const cachedHomepageSections = safeCache(
     fetchHomepageSections,
-    ['homepage-sections-active'],
-    { tags: ['sections'], revalidate: 3600 }
+    // v2: card sizes now carry primaryImageUrl; bumping the key ignores entries cached before that.
+    ['homepage-sections-active:v2'],
+    { tags: ['sections', 'products', 'coupons', 'brands'], revalidate: 3600 }
 );
 
 export async function getHomepageSections(): Promise<HomepageSectionData[]> {
@@ -155,12 +196,15 @@ const fetchVisibleChanges = async (): Promise<VisibleChangeItem[]> => {
     await connectToDatabase();
 
     const changes = await VisibleChange.find({ isActive: true })
-        .populate('productId', 'name slug basePrice compareAtPrice discountPercent ratingAvg reviewCount images sizes isDeleted')
+        .populate('productId', 'name slug basePrice compareAtPrice discountPercent ratingAvg reviewCount images sizes isActive inStock stockQuantity isDeleted')
         .sort('sortOrder')
         .lean();
 
     return changes
-        .filter(vc => vc.productId && !(vc.productId as unknown as Record<string, unknown>).isDeleted)
+        .filter(vc => {
+            const prod = vc.productId as unknown as Record<string, unknown> | null;
+            return Boolean(prod && !prod.isDeleted && prod.isActive !== false);
+        })
         .map(vc => {
             const product = vc.productId as unknown as Record<string, unknown>;
             const images = (product.images as Array<Record<string, unknown>>) || [];
@@ -170,9 +214,16 @@ const fetchVisibleChanges = async (): Promise<VisibleChangeItem[]> => {
             // Use shared pricing helper instead of duplicating logic
             const { basePrice, compareAtPrice } = calculateProductPricing(product);
             const discountPercent = (product.discountPercent as number) || 0;
+            const sizes = (product.sizes as Array<Record<string, unknown>>) || [];
+            const totalSizeStock = sizes.length > 0
+                ? sizes.reduce((sum, sz) => sum + Number(sz.stockQuantity ?? 0), 0)
+                : Number(product.stockQuantity ?? 0);
+            const stockQuantity = Number(product.stockQuantity ?? totalSizeStock ?? 0);
+            const inStock = Boolean(product.inStock !== false) && stockQuantity > 0;
 
             return {
                 id: String(vc._id),
+                productId: String(product._id),
                 slug: (product.slug as string) || '',
                 beforeImage: vc.beforeImage,
                 afterImage: vc.afterImage,
@@ -185,6 +236,8 @@ const fetchVisibleChanges = async (): Promise<VisibleChangeItem[]> => {
                 price: Math.ceil(basePrice || 0),
                 originalPrice: Math.ceil(compareAtPrice || 0),
                 discountPercent: Number(discountPercent) || 0,
+                inStock,
+                stockQuantity,
             };
         });
 };
@@ -192,7 +245,7 @@ const fetchVisibleChanges = async (): Promise<VisibleChangeItem[]> => {
 const cachedVisibleChanges = safeCache(
     fetchVisibleChanges,
     ['visible-changes-active'],
-    { tags: ['visible-changes'], revalidate: 3600 }
+    { tags: ['visible-changes', 'products'], revalidate: 3600 }
 );
 
 export async function getVisibleChanges(): Promise<VisibleChangeItem[]> {

@@ -2,13 +2,17 @@ import mongoose from 'mongoose';
 import connectToDatabase from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
 import CartItem from '@/lib/models/CartItem';
+import Coupon from '@/lib/models/Coupon';
 import User from '@/lib/models/User';
 import { normalizePhoneNumber } from '@/lib/phone';
-import { updateStockForOrder, restoreStockForOrder } from '@/lib/db/queries';
+import { updateStockForOrder, restoreStockForOrder } from '@/lib/db/stock.service';
 import { validateAndCalculateOrder, IncomingOrderItem, VerifiedOrderCalculation } from '@/lib/orderValidation';
+import { buildSelectiveCartDeletePlan, isValidSslCommerzValidationResponse } from '@/lib/paymentUtils';
 import { jobQueue } from '@/lib/queue/jobQueue';
 import { VALID_ORDER_TRANSITIONS } from '@/lib/constants/orderTransitions';
 import { GuestService } from '@/lib/services/guest.service';
+import { awardDeliveredOrderPoints, reverseOrderPoints } from '@/lib/db/rewards.queries';
+import { evaluateCheckoutGuard } from '@/lib/orderGuardCheck';
 export { VALID_ORDER_TRANSITIONS };
 
 export interface UpdateOrderStatusParams {
@@ -46,6 +50,7 @@ export interface CreateOrderParams {
     address: DeliveryAddress;
     shipping?: number;
     couponCode?: string | null;
+    checkoutMode?: 'cart' | 'selected' | 'buy_now';
     idempotencyKey?: string | null;
     ip?: string | null;
     userAgent?: string | null;
@@ -63,6 +68,7 @@ export interface OrderResult {
     }>;
     address: DeliveryAddress;
     subtotal: number;
+    discountAmount?: number;
     shipping: number;
     tax: number;
     total: number;
@@ -88,6 +94,7 @@ export interface ConfirmPaymentParams {
     tran_id: string;
     val_id?: string | null;
     status: string;
+    verifiedByReconciliation?: boolean;
 }
 
 export interface ConfirmPaymentResult {
@@ -149,6 +156,7 @@ export class OrderService {
                         country: existingOrder.shippingCountry || 'Bangladesh',
                     },
                     subtotal: existingOrder.subtotal,
+                    discountAmount: existingOrder.discountAmount || 0,
                     shipping: existingOrder.shippingCost,
                     tax: existingOrder.tax,
                     total: existingOrder.total,
@@ -157,20 +165,41 @@ export class OrderService {
             }
         }
 
-        // 2. Server-side price & coupon re-validation
+        // 1b. Cross-App Order Guard & Account Suspension Enforcement
+        const guard = await evaluateCheckoutGuard({
+            userId: isGuest ? null : params.userId,
+            phone: params.address?.phone || null,
+            ip: params.ip || null,
+        });
+        if (!guard.allowed) {
+            throw new Error(`403: ${guard.reason || 'Account or phone number is restricted from placing orders.'}`);
+        }
+        const initialStatus = guard.action === 'hold' ? 'on_hold' : 'pending';
+        const initialNote = guard.action === 'hold'
+            ? `COD order placed under hold (${guard.reason || 'OMS Order Guard'})`
+            : 'COD order placed — awaiting staff confirmation';
+
+        // 2. Server-side price, coupon & canonical shipping re-validation
+        const checkoutMode = params.checkoutMode || 'cart';
         const calculation: VerifiedOrderCalculation = await validateAndCalculateOrder(
             params.items,
             params.couponCode || null,
-            typeof params.shipping === 'number' ? params.shipping : undefined
+            {
+                shippingCity: params.address?.city || null,
+                userId: isGuest ? null : params.userId,
+                guestPhone: params.address?.phone || null,
+                guestEmail: params.email || null,
+            }
         );
 
         const orderNumber = generateOrderNumber();
 
-        // 3. Persist Order with verified calculations and snapshot
+        // 3. Persist Order with stockDeducted: false until atomic stock deduction succeeds
         const order = await Order.create({
             userId: isGuest ? null : params.userId,
             orderNumber,
             idempotencyKey,
+            checkoutMode,
             shippingName: params.address.full_name,
             shippingPhone: params.address.phone,
             shippingAddressLine1: params.address.address_line_1,
@@ -187,15 +216,46 @@ export class OrderService {
             couponId: calculation.couponId,
             couponCode: calculation.couponCode,
             currency: 'BDT',
-            status: 'confirmed',
+            status: initialStatus,
             paymentStatus: 'pending',
             paymentMethod: 'cod',
+            stockDeducted: false,
+            stockRestored: false,
+            fraudMeta: {
+                ip: params.ip || null,
+                guardAction: guard.action,
+                reasons: guard.reason ? [guard.reason] : [],
+            },
             orderItems: calculation.orderItems,
-            statusHistory: [{ status: 'confirmed', note: 'COD order confirmed' }],
+            statusHistory: [{ status: initialStatus, note: initialNote }],
         });
 
         if (!order) {
             throw new Error('Failed to create order in database');
+        }
+
+        // 4. Deduct stock atomically FIRST before marking stockDeducted: true
+        try {
+            await updateStockForOrder(calculation.orderItems, {
+                orderId: order._id,
+                reference: order.orderNumber,
+            });
+            await Order.updateOne({ _id: order._id }, { $set: { stockDeducted: true } });
+        } catch (stockErr) {
+            await Order.deleteOne({ _id: order._id }).catch(async () => {
+                await Order.updateOne(
+                    { _id: order._id },
+                    {
+                        $set: {
+                            status: 'failed',
+                            stockDeducted: false,
+                            cancellationReason: 'Stock deduction failed',
+                            idempotencyKey: null,
+                        },
+                    }
+                ).catch(() => {});
+            });
+            throw stockErr;
         }
 
         // Upsert guest record for guest orders
@@ -225,24 +285,39 @@ export class OrderService {
             }
         }
 
-        // 4. Update stock quantities atomically
-        await updateStockForOrder(calculation.orderItems);
-
-        // 5. Clear guest or user database cart
-        if (!isGuest && params.userId) {
-            await CartItem.deleteMany({ userId: params.userId });
-            const normPhone = params.address?.phone ? normalizePhoneNumber(params.address.phone) : null;
-            await User.findOneAndUpdate(
-                { clerkId: params.userId },
+        if (calculation.couponId) {
+            await Coupon.updateOne(
                 {
-                    $set: {
-                        ...(normPhone ? { phone: normPhone } : {}),
-                        ...(params.address?.full_name ? { fullName: params.address.full_name } : {}),
-                        ...(params.email ? { email: params.email } : {}),
-                        lastLoginAt: new Date(),
-                    },
-                }
+                    _id: calculation.couponId,
+                    $or: [
+                        { usageLimit: null },
+                        { usageLimit: { $exists: false } },
+                        { $expr: { $lt: ['$usageCount', '$usageLimit'] } },
+                    ],
+                },
+                { $inc: { usageCount: 1 } }
             ).catch(() => {});
+        }
+
+        // 5. Selectively clear user database cart based on checkoutMode and safely backfill missing phone/name
+        if (!isGuest && params.userId) {
+            const cartPlan = buildSelectiveCartDeletePlan({
+                userId: params.userId,
+                checkoutMode,
+                orderItems: calculation.orderItems,
+            });
+            if (cartPlan.action !== 'skip' && cartPlan.filter) {
+                await CartItem.deleteMany(cartPlan.filter);
+            }
+
+            const normPhone = params.address?.phone ? normalizePhoneNumber(params.address.phone) : null;
+            const existingUser = await User.findOne({ clerkId: params.userId }).select('phone fullName').lean();
+            if (existingUser) {
+                const profileBackfill: Record<string, unknown> = { lastLoginAt: new Date() };
+                if (!existingUser.phone && normPhone) profileBackfill.phone = normPhone;
+                if (!existingUser.fullName && params.address?.full_name) profileBackfill.fullName = params.address.full_name;
+                await User.updateOne({ clerkId: params.userId }, { $set: profileBackfill }).catch(() => {});
+            }
         }
 
         // 6. Enqueue asynchronous background jobs (non-blocking)
@@ -279,6 +354,7 @@ export class OrderService {
             })),
             address: params.address,
             subtotal: calculation.subtotal,
+            discountAmount: calculation.discountAmount,
             shipping: calculation.shippingCost,
             tax: calculation.tax,
             total: calculation.total,
@@ -294,25 +370,47 @@ export class OrderService {
         const isGuest = !params.userId || params.userId === 'guest';
         const idempotencyKey = params.idempotencyKey || null;
 
-        // 1. Idempotency Check
+        // 1. Idempotency Check (ignore previously failed gateway-init orders)
         if (idempotencyKey) {
-            const existingOrder = await Order.findOne({ idempotencyKey }).lean();
-            if (existingOrder) {
+            const existingOrder = await Order.findOne({ idempotencyKey, status: { $ne: 'failed' } }).lean();
+            if (existingOrder && existingOrder.gatewayUrl) {
                 return {
                     success: true,
                     orderNumber: existingOrder.orderNumber,
                     orderId: String(existingOrder._id),
                     transactionId: existingOrder.transactionId || '',
+                    gatewayUrl: existingOrder.gatewayUrl,
+                    sessionKey: existingOrder.sslSessionKey || undefined,
                     isDuplicate: true,
                 };
             }
         }
 
-        // 2. Server-side canonical price re-validation
+        // 1b. Cross-App Order Guard & Account Suspension Enforcement
+        const guard = await evaluateCheckoutGuard({
+            userId: isGuest ? null : params.userId,
+            phone: params.address?.phone || null,
+            ip: params.ip || null,
+        });
+        if (!guard.allowed) {
+            throw new Error(`403: ${guard.reason || 'Account or phone number is restricted from placing orders.'}`);
+        }
+        const initialStatus = guard.action === 'hold' ? 'on_hold' : 'pending';
+        const initialNote = guard.action === 'hold'
+            ? `Online payment initiated under hold (${guard.reason || 'OMS Order Guard'})`
+            : 'Online payment initiated';
+
+        // 2. Server-side canonical price, coupon & shipping re-validation
+        const checkoutMode = params.checkoutMode || 'cart';
         const calculation = await validateAndCalculateOrder(
             params.items,
             params.couponCode || null,
-            typeof params.shipping === 'number' ? params.shipping : undefined
+            {
+                shippingCity: params.address?.city || null,
+                userId: isGuest ? null : params.userId,
+                guestPhone: params.address?.phone || null,
+                guestEmail: params.email || null,
+            }
         );
 
         const orderNumber = generateOrderNumber();
@@ -323,6 +421,7 @@ export class OrderService {
             userId: isGuest ? null : params.userId,
             orderNumber,
             idempotencyKey,
+            checkoutMode,
             shippingName: params.address.full_name,
             shippingPhone: params.address.phone,
             shippingAddressLine1: params.address.address_line_1,
@@ -339,12 +438,17 @@ export class OrderService {
             couponId: calculation.couponId,
             couponCode: calculation.couponCode,
             currency: 'BDT',
-            status: 'pending',
+            status: initialStatus,
             paymentStatus: 'pending',
             paymentMethod: 'credit_card',
             transactionId: tran_id,
+            fraudMeta: {
+                ip: params.ip || null,
+                guardAction: guard.action,
+                reasons: guard.reason ? [guard.reason] : [],
+            },
             orderItems: calculation.orderItems,
-            statusHistory: [{ status: 'pending', note: 'Online payment initiated' }],
+            statusHistory: [{ status: initialStatus, note: initialNote }],
         });
 
         if (!order) {
@@ -424,18 +528,21 @@ export class OrderService {
         let gatewayError: string | null = null;
 
         if (store_id && store_passwd) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 15_000);
             try {
                 const sslRes = await fetch(SSLCOMMERZ_API, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: sslParams.toString(),
+                    signal: controller.signal,
                 });
 
                 const sslData = await sslRes.json();
                 if (sslData?.GatewayPageURL) {
                     gatewayUrl = sslData.GatewayPageURL;
                     sessionKey = sslData.sessionkey;
-                    await Order.updateOne({ _id: order._id }, { $set: { sslSessionKey: sessionKey } });
+                    await Order.updateOne({ _id: order._id }, { $set: { sslSessionKey: sessionKey, gatewayUrl } });
                 } else {
                     console.error('[OrderService:GATEWAY_FAIL]', sslData);
                     gatewayError = sslData?.failedreason || 'Payment gateway initialization failed';
@@ -443,6 +550,8 @@ export class OrderService {
             } catch (gatewayErr) {
                 console.error('[OrderService:GATEWAY_ERROR]', gatewayErr);
                 gatewayError = gatewayErr instanceof Error ? gatewayErr.message : 'Gateway communication error';
+            } finally {
+                clearTimeout(timer);
             }
         } else {
             gatewayError = 'Payment gateway credentials are not configured';
@@ -450,17 +559,13 @@ export class OrderService {
 
         if (!isGuest && params.userId) {
             const normPhone = params.address?.phone ? normalizePhoneNumber(params.address.phone) : null;
-            await User.findOneAndUpdate(
-                { clerkId: params.userId },
-                {
-                    $set: {
-                        ...(normPhone ? { phone: normPhone } : {}),
-                        ...(params.address?.full_name ? { fullName: params.address.full_name } : {}),
-                        ...(params.email ? { email: params.email } : {}),
-                        lastLoginAt: new Date(),
-                    },
-                }
-            ).catch(() => {});
+            const existingUser = await User.findOne({ clerkId: params.userId }).select('phone fullName').lean();
+            if (existingUser) {
+                const profileBackfill: Record<string, unknown> = { lastLoginAt: new Date() };
+                if (!existingUser.phone && normPhone) profileBackfill.phone = normPhone;
+                if (!existingUser.fullName && params.address?.full_name) profileBackfill.fullName = params.address.full_name;
+                await User.updateOne({ clerkId: params.userId }, { $set: profileBackfill }).catch(() => {});
+            }
         }
 
         jobQueue.enqueue('AUDIT_LOG', {
@@ -472,6 +577,23 @@ export class OrderService {
         });
 
         if (!gatewayUrl) {
+            await Order.updateOne(
+                { _id: order._id },
+                {
+                    $set: {
+                        status: 'failed',
+                        paymentStatus: 'failed',
+                        idempotencyKey: null,
+                    },
+                    $push: {
+                        statusHistory: {
+                            status: 'failed',
+                            note: gatewayError || 'Payment gateway initialization failed',
+                        },
+                    },
+                }
+            ).catch(() => {});
+
             return {
                 success: false,
                 orderNumber,
@@ -507,8 +629,8 @@ export class OrderService {
             return { success: false, error: 'Order not found for transaction' };
         }
 
-        // Webhook Idempotency Guard: If already confirmed, acknowledge without re-running actions
-        if (existingOrder.status === 'confirmed' || existingOrder.paymentStatus === 'captured') {
+        // Webhook Idempotency Guard: If payment is already captured, acknowledge without re-running actions
+        if (existingOrder.paymentStatus === 'captured') {
             return {
                 success: true,
                 orderNumber: existingOrder.orderNumber,
@@ -516,48 +638,62 @@ export class OrderService {
             };
         }
 
-        let isValid = status === 'VALID' || status === 'VALIDATED';
+        let isValid = false;
 
-        // Server-to-server validation
+        // Server-to-server validation (mandatory unless already verified via Reconciliation Engine)
         const store_id = process.env.SSLCOMMERZ_STORE_ID;
         const store_passwd = process.env.SSLCOMMERZ_STORE_PASSWORD;
         const is_sandbox = process.env.SSLCOMMERZ_IS_SANDBOX === 'true';
 
-        if (isValid && val_id && store_id && store_passwd) {
+        if (params.verifiedByReconciliation) {
+            isValid = status === 'VALID' || status === 'VALIDATED';
+        } else if ((status === 'VALID' || status === 'VALIDATED') && val_id && store_id && store_passwd) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 15_000);
             try {
                 const validateUrl = is_sandbox
                     ? `https://sandbox.sslcommerz.com/validator/api/validationserverAPI.php?val_id=${encodeURIComponent(val_id)}&store_id=${encodeURIComponent(store_id)}&store_passwd=${encodeURIComponent(store_passwd)}&v=1&format=json`
                     : `https://securepay.sslcommerz.com/validator/api/validationserverAPI.php?val_id=${encodeURIComponent(val_id)}&store_id=${encodeURIComponent(store_id)}&store_passwd=${encodeURIComponent(store_passwd)}&v=1&format=json`;
 
-                const valRes = await fetch(validateUrl);
-                if (valRes.ok) {
-                    const valData = await valRes.json();
-                    if (valData.status !== 'VALID' && valData.status !== 'VALIDATED') {
-                        console.error('[OrderService:VALIDATION_FAIL]', valData);
-                        isValid = false;
-                    }
+                const valRes = await fetch(validateUrl, { signal: controller.signal });
+                const valData = valRes.ok ? await valRes.json() : null;
+                isValid = isValidSslCommerzValidationResponse({
+                    responseOk: valRes.ok,
+                    valData,
+                    expectedTranId: tran_id,
+                    expectedTotal: Number(existingOrder.total || 0),
+                });
+                if (!isValid) {
+                    console.error('[OrderService:VALIDATION_FAIL]', valData || valRes.status);
                 }
             } catch (err) {
                 console.error('[OrderService:VALIDATION_ERROR]', err);
+                isValid = false;
+            } finally {
+                clearTimeout(timer);
             }
         }
 
         if (!isValid) {
-            await Order.updateOne({ _id: existingOrder._id }, {
+            await Order.updateOne({ _id: existingOrder._id, paymentStatus: { $ne: 'captured' } }, {
                 $set: { status: 'failed', paymentStatus: 'failed' },
                 $push: { statusHistory: { status: 'failed', note: 'Payment validation failed' } },
             });
             return { success: false, orderNumber: existingOrder.orderNumber, error: 'Payment validation failed' };
         }
 
-        // Confirm order
+        // Capture online payment while keeping order status pending for OMS staff confirmation
         const order = await Order.findOneAndUpdate(
-            { _id: existingOrder._id, status: 'pending' },
+            { _id: existingOrder._id, paymentStatus: { $ne: 'captured' } },
             {
-                status: 'confirmed',
                 paymentStatus: 'captured',
                 sslValId: val_id || null,
-                $push: { statusHistory: { status: 'confirmed', note: 'Payment validated and captured' } },
+                $push: {
+                    statusHistory: {
+                        status: existingOrder.status || 'pending',
+                        note: 'Online payment validated and captured — awaiting staff confirmation',
+                    },
+                },
             },
             { new: true }
         );
@@ -567,12 +703,48 @@ export class OrderService {
             return { success: true, orderNumber: existingOrder.orderNumber, isDuplicate: true };
         }
 
-        // Update inventory atomically
-        await updateStockForOrder(order.orderItems);
+        // Update inventory atomically & record coupon usage if not already deducted
+        if (!order.stockDeducted) {
+            try {
+                await updateStockForOrder(order.orderItems, {
+                    orderId: order._id,
+                    reference: order.orderNumber,
+                });
+                order.stockDeducted = true;
+                await order.save();
+                if (order.couponId) {
+                    await Coupon.updateOne({ _id: order.couponId }, { $inc: { usageCount: 1 } }).catch(() => {});
+                }
+            } catch (stockErr) {
+                console.error(
+                    `[OrderService] Stock deduction failed after payment capture for ${order.orderNumber}:`,
+                    stockErr
+                );
+                await Order.updateOne(
+                    { _id: order._id },
+                    {
+                        $set: { status: 'on_hold' },
+                        $push: {
+                            statusHistory: {
+                                status: 'on_hold',
+                                note: 'Online payment captured, but stock deduction failed — placed on hold for manual fulfillment or refund',
+                            },
+                        },
+                    }
+                );
+            }
+        }
 
-        // Clear cart
+        // Selectively clear cart according to order checkoutMode
         if (order.userId) {
-            await CartItem.deleteMany({ userId: order.userId });
+            const cartPlan = buildSelectiveCartDeletePlan({
+                userId: order.userId,
+                checkoutMode: order.checkoutMode || 'cart',
+                orderItems: order.orderItems || [],
+            });
+            if (cartPlan.action !== 'skip' && cartPlan.filter) {
+                await CartItem.deleteMany(cartPlan.filter);
+            }
         }
 
         // Enqueue background jobs
@@ -580,7 +752,7 @@ export class OrderService {
             tableName: 'orders',
             recordId: String(order._id),
             action: 'UPDATE',
-            newData: { status: 'confirmed', paymentStatus: 'captured', sslValId: val_id },
+            newData: { status: order.status, paymentStatus: 'captured', sslValId: val_id },
         });
 
         jobQueue.enqueue('AUDIT_LOG', {
@@ -650,9 +822,21 @@ export class OrderService {
             };
         }
 
-        // Inventory safety: If transitioning from confirmed/processing to cancelled, restore stock
-        if (newStatus === 'cancelled' && (currentStatus === 'confirmed' || currentStatus === 'processing')) {
-            await restoreStockForOrder(order.orderItems);
+        // Inventory safety: If transitioning to cancelled or refunded, restore stock once only
+        if (
+            (newStatus === 'cancelled' || newStatus === 'refunded') &&
+            order.stockDeducted &&
+            !order.stockRestored
+        ) {
+            await restoreStockForOrder(order.orderItems, {
+                orderId: order._id,
+                reference: order.orderNumber,
+                reason: newStatus === 'refunded' ? 'refund' : 'order_cancelled',
+            });
+            order.stockRestored = true;
+            jobQueue.enqueue('INVENTORY_SYNC', {
+                productIds: order.orderItems.map(i => i.productId),
+            });
         }
 
         // Update fields
@@ -665,6 +849,17 @@ export class OrderService {
         }
         if (newStatus === 'delivered') {
             order.deliveredAt = new Date();
+            try {
+                await awardDeliveredOrderPoints(String(order._id));
+            } catch (rErr) {
+                console.error('[Rewards] Failed to award delivered points:', rErr);
+            }
+        } else if (newStatus === 'cancelled' || newStatus === 'refunded') {
+            try {
+                await reverseOrderPoints(String(order._id), newStatus === 'refunded' ? 'Order refunded' : 'Order cancelled');
+            } catch (rErr) {
+                console.error('[Rewards] Failed to reverse points:', rErr);
+            }
         }
 
         order.statusHistory.push({

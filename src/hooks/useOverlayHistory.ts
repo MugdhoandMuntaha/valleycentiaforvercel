@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
+import { markOverlayNavigating } from './useBodyScrollLock';
+import { markOverlayHistoryBack } from './useScrollRestoration';
 
 interface OverlayStackItem {
     id: string;
@@ -12,6 +14,23 @@ interface OverlayStackItem {
 const overlayStack: OverlayStackItem[] = [];
 let programmaticBackCount = 0;
 let isListenerAttached = false;
+let lastOverlayPopAt = 0;
+
+export function hasActiveOverlay(): boolean {
+    return overlayStack.length > 0;
+}
+
+export function wasOverlayPopRecentlyHandled(windowMs = 150): boolean {
+    return Date.now() - lastOverlayPopAt <= windowMs;
+}
+
+export function dismissAllOverlaysForNavigation(): void {
+    markOverlayNavigating();
+    while (overlayStack.length > 0) {
+        const item = overlayStack.pop();
+        item?.onClose();
+    }
+}
 
 function ensurePopstateListener() {
     if (typeof window === 'undefined' || isListenerAttached) return;
@@ -19,10 +38,12 @@ function ensurePopstateListener() {
     window.addEventListener('popstate', () => {
         if (programmaticBackCount > 0) {
             programmaticBackCount--;
+            lastOverlayPopAt = Date.now();
             return;
         }
 
         if (overlayStack.length > 0) {
+            lastOverlayPopAt = Date.now();
             // User-initiated back navigation (back button or mobile swipe gesture):
             // Close the topmost active layer without leaving the page
             const top = overlayStack.pop();
@@ -48,6 +69,8 @@ export interface UseOverlayHistoryOptions {
     onClose: () => void;
     enabled?: boolean;
     restoreFocus?: boolean;
+    triggerRef?: React.RefObject<HTMLElement | null>;
+    closeOtherOverlays?: boolean;
 }
 
 /**
@@ -59,7 +82,8 @@ export interface UseOverlayHistoryOptions {
  *    to prevent dead/stale history entries.
  * 3. Stacked overlays unwind one by one in reverse order (LIFO).
  * 4. Focus is automatically restored to the element that opened the overlay.
- * 5. Route changes (e.g. clicking a link in a drawer) close without leaving stale entries.
+ * 5. Route changes (e.g. clicking a link in a drawer) close without leaving stale entries
+ *    or cancelling in-flight link navigation.
  */
 export function useOverlayHistory({
     overlayId,
@@ -67,12 +91,38 @@ export function useOverlayHistory({
     onClose,
     enabled = true,
     restoreFocus = true,
+    triggerRef,
+    closeOtherOverlays = false,
 }: UseOverlayHistoryOptions) {
     const hasPushedRef = useRef(false);
     const onCloseRef = useRef(onClose);
-    onCloseRef.current = onClose;
+    const triggerRefHolder = useRef(triggerRef);
+    const closeOtherRef = useRef(closeOtherOverlays);
     const triggerElementRef = useRef<HTMLElement | null>(null);
     const initialPathnameRef = useRef<string>('');
+
+    useEffect(() => {
+        onCloseRef.current = onClose;
+        triggerRefHolder.current = triggerRef;
+        closeOtherRef.current = closeOtherOverlays;
+    }, [onClose, triggerRef, closeOtherOverlays]);
+
+    /**
+     * Dismisses the overlay for an outgoing route navigation WITHOUT calling history.back().
+     * The caller should navigate with `replace` so the synthetic overlay history entry
+     * is replaced in-place by the destination route, leaving zero stale history entries.
+     */
+    const closeForNavigation = useCallback(() => {
+        markOverlayNavigating();
+        if (hasPushedRef.current) {
+            hasPushedRef.current = false;
+            const idx = overlayStack.map(i => i.id).lastIndexOf(overlayId);
+            if (idx !== -1) {
+                overlayStack.splice(idx, 1);
+            }
+        }
+        onCloseRef.current();
+    }, [overlayId]);
 
     useEffect(() => {
         if (typeof window === 'undefined' || !enabled) return;
@@ -95,15 +145,33 @@ export function useOverlayHistory({
             if (!hasPushedRef.current) {
                 hasPushedRef.current = true;
                 if (restoreFocus && typeof document !== 'undefined') {
-                    triggerElementRef.current = document.activeElement as HTMLElement | null;
+                    triggerElementRef.current =
+                        triggerRefHolder.current?.current || (document.activeElement as HTMLElement | null);
                 }
 
+                let replacedExisting = false;
+                if (closeOtherRef.current && overlayStack.length > 0) {
+                    while (overlayStack.length > 0) {
+                        const existing = overlayStack.pop();
+                        if (existing && existing.id !== overlayId) {
+                            existing.onClose();
+                            replacedExisting = true;
+                        }
+                    }
+                }
+
+                const baseState = { ...(window.history.state || {}) };
+                delete baseState.__vc_key;
                 const state = {
-                    ...(window.history.state || {}),
+                    ...baseState,
                     overlay: overlayId,
                     __overlayDepth: overlayStack.length + 1,
                 };
-                window.history.pushState(state, '', window.location.href);
+                if (replacedExisting) {
+                    window.history.replaceState(state, '', window.location.href);
+                } else {
+                    window.history.pushState(state, '', window.location.href);
+                }
 
                 overlayStack.push({
                     id: overlayId,
@@ -121,12 +189,14 @@ export function useOverlayHistory({
                 if (idx !== -1) {
                     const item = overlayStack.splice(idx, 1)[0];
                     programmaticBackCount++;
+                    markOverlayHistoryBack();
                     window.history.back();
 
-                    if (restoreFocus && item?.triggerElement && typeof item.triggerElement.focus === 'function') {
+                    const focusTarget = triggerRefHolder.current?.current || item?.triggerElement;
+                    if (restoreFocus && focusTarget && typeof focusTarget.focus === 'function') {
                         requestAnimationFrame(() => {
                             try {
-                                item.triggerElement?.focus({ preventScroll: true });
+                                focusTarget.focus({ preventScroll: true });
                             } catch {}
                         });
                     }
@@ -147,14 +217,16 @@ export function useOverlayHistory({
                     const routeChanged = typeof window !== 'undefined' && window.location.pathname !== initialPathnameRef.current;
                     if (!routeChanged) {
                         programmaticBackCount++;
+                        markOverlayHistoryBack();
                         try {
                             window.history.back();
                         } catch {}
                     }
-                    if (restoreFocus && item?.triggerElement && typeof item.triggerElement.focus === 'function') {
+                    const focusTarget = triggerRefHolder.current?.current || item?.triggerElement;
+                    if (restoreFocus && focusTarget && typeof focusTarget.focus === 'function') {
                         requestAnimationFrame(() => {
                             try {
-                                item.triggerElement?.focus({ preventScroll: true });
+                                focusTarget.focus({ preventScroll: true });
                             } catch {}
                         });
                     }
@@ -162,4 +234,6 @@ export function useOverlayHistory({
             }
         };
     }, [overlayId, restoreFocus]);
+
+    return { closeForNavigation };
 }

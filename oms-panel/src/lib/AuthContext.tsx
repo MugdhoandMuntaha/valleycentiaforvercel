@@ -4,7 +4,7 @@ import React, { createContext, useContext, useState, useCallback, useMemo } from
 import { useSession, signIn as nextAuthSignIn, signOut as nextAuthSignOut } from 'next-auth/react';
 
 /* ===== Types ===== */
-export type UserRole = 'customer' | 'admin';
+export type UserRole = 'customer' | 'admin' | 'superadmin' | 'suspended';
 
 export interface UserProfile {
     full_name: string | null;
@@ -134,7 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signInWithGoogle = useCallback(async () => {
         try {
-            await nextAuthSignIn('google', { callbackUrl: '/profile' });
+            await nextAuthSignIn('google', { callbackUrl: '/admin' });
             return { error: null };
         } catch (err) {
             return { error: { message: err instanceof Error ? err.message : 'Google sign in failed' } };

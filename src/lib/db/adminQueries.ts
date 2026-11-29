@@ -1,18 +1,23 @@
 "use server";
 
 import { revalidatePath } from 'next/cache';
+import { deleteUploadedFile } from '@/lib/fileStorage';
+import { validateHeroSlideMedia } from '@/lib/heroSlideVideoUtils';
+import { isValidBannerLink, validatePromoBannerMedia } from '@/lib/promoBannerUtils';
 import connectToDatabase from '@/lib/mongodb';
 import Product from '@/lib/models/Product';
 import Brand from '@/lib/models/Brand';
 import Category from '@/lib/models/Category';
 import HomepageSection from '@/lib/models/HomepageSection';
 import HeroSlide from '@/lib/models/HeroSlide';
+import PromoBanner from '@/lib/models/PromoBanner';
 import Coupon from '@/lib/models/Coupon';
 import NavLink from '@/lib/models/NavLink';
 import VisibleChange from '@/lib/models/VisibleChange';
 import SiteSetting from '@/lib/models/SiteSetting';
 import AboutContent from '@/lib/models/AboutContent';
 import ProductCoupon from '@/lib/models/ProductCoupon';
+import { requireAdminSession } from '@/lib/serverSession';
 
 // ============================================================================
 // TYPES
@@ -55,7 +60,7 @@ export interface AdminProduct {
 }
 
 export interface AdminProductFull extends AdminProduct {
-    images: { id?: string; url: string; alt_text: string | null; is_primary: boolean; sort_order: number }[];
+    images: { id?: string; url: string; alt_text: string | null; is_primary: boolean; sort_order: number; variant_id?: string | null }[];
     sizes: { id?: string; label: string; ml_value: string | null; price: number; sku_suffix: string | null; stock_quantity: number; is_default: boolean; is_active: boolean; sort_order: number }[];
     key_benefits: { id?: string; icon_name: string; title: string; description: string; sort_order: number }[];
     highlights: { id?: string; highlight: string; sort_order: number }[];
@@ -124,14 +129,18 @@ export interface SectionFormData {
 
 export interface AdminHeroSlide {
     id: string; title: string; subtitle: string | null; cta_text: string | null; cta_link: string | null;
-    image_url: string; mobile_image_url: string | null; image_alt: string | null;
+    image_url: string | null; mobile_image_url: string | null;
+    video_url: string | null; video_poster_url: string | null; mobile_video_url: string | null;
+    image_alt: string | null;
     background_color: string | null; text_color: string | null; is_active: boolean; sort_order: number;
     starts_at: string | null; expires_at: string | null; created_at: string; updated_at: string;
 }
 
 export interface HeroSlideFormData {
     title: string; subtitle: string; cta_text: string; cta_link: string; image_url: string;
-    mobile_image_url: string; image_alt: string; background_color: string; text_color: string;
+    mobile_image_url: string;
+    video_url?: string; video_poster_url?: string; mobile_video_url?: string;
+    image_alt: string; background_color: string; text_color: string;
     is_active: boolean; sort_order: number;
 }
 
@@ -186,6 +195,7 @@ export interface VisibleChangeFormData {
 // ============================================================================
 
 export async function getAdminProducts(): Promise<AdminProduct[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const products = await Product.find()
         .populate('brandId', 'name')
@@ -198,9 +208,10 @@ export async function getAdminProducts(): Promise<AdminProduct[]> {
         const category = p.categoryId as Record<string, unknown> | null;
         const primaryImage = p.images?.find(i => i.isPrimary) || p.images?.[0];
 
+        const canonicalSubtitle = p.subtitle || p.shortDescription || null;
         return {
-            id: String(p._id), name: p.name, slug: p.slug, subtitle: p.subtitle,
-            short_description: p.shortDescription, description: p.description,
+            id: String(p._id), name: p.name, slug: p.slug, subtitle: canonicalSubtitle,
+            short_description: canonicalSubtitle, description: p.description,
             how_to_use: p.howToUse, ingredients: p.ingredients,
             base_price: p.basePrice, compare_at_price: p.compareAtPrice,
             discount_percent: p.discountPercent, cost_price: p.costPrice,
@@ -221,6 +232,7 @@ export async function getAdminProducts(): Promise<AdminProduct[]> {
 }
 
 export async function getAdminProductById(id: string): Promise<AdminProductFull | null> {
+    await requireAdminSession();
     await connectToDatabase();
     const product = await Product.findById(id)
         .populate('brandId', 'name')
@@ -236,9 +248,10 @@ export async function getAdminProductById(id: string): Promise<AdminProductFull 
     // Get section assignments
     const sections = await HomepageSection.find({ 'products.productId': product._id }).select('_id').lean();
 
+    const canonicalSubtitle = product.subtitle || product.shortDescription || null;
     return {
-        id: String(product._id), name: product.name, slug: product.slug, subtitle: product.subtitle,
-        short_description: product.shortDescription, description: product.description,
+        id: String(product._id), name: product.name, slug: product.slug, subtitle: canonicalSubtitle,
+        short_description: canonicalSubtitle, description: product.description,
         how_to_use: product.howToUse, ingredients: product.ingredients,
         base_price: product.basePrice, compare_at_price: product.compareAtPrice,
         discount_percent: product.discountPercent, cost_price: product.costPrice,
@@ -264,19 +277,25 @@ export async function getAdminProductById(id: string): Promise<AdminProductFull 
 }
 
 export async function createProduct(data: ProductFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
+        const canonicalSubtitle = (data.subtitle || data.short_description || '').trim();
+        if (canonicalSubtitle.length > 100) {
+            return { id: null, error: 'Subtitle / short description cannot exceed 100 characters' };
+        }
+
         const discountedPrice = data.discount_percent > 0 
             ? Math.round(data.base_price * (1 - data.discount_percent / 100) * 100) / 100
             : data.base_price;
 
         const product = await Product.create({
-            name: data.name, slug: data.slug, subtitle: data.subtitle || null,
-            shortDescription: data.short_description || null, description: data.description || null,
+            name: data.name, slug: data.slug, subtitle: canonicalSubtitle || null,
+            shortDescription: canonicalSubtitle || null, description: data.description || null,
             howToUse: data.how_to_use || null, ingredients: data.ingredients || null,
             basePrice: discountedPrice,
             compareAtPrice: data.discount_percent > 0 ? data.base_price : null,
-            discountPercent: data.discount_percent || 0, costPrice: discountedPrice,
+            discountPercent: data.discount_percent || 0, costPrice: data.cost_price ?? null,
             sku: data.sku || null, barcode: data.barcode || null, weightGrams: data.weight_grams,
             isActive: data.is_active, isFeatured: data.is_featured, inStock: data.in_stock,
             stockQuantity: data.stock_quantity || 0, lowStockThreshold: data.low_stock_threshold || 5,
@@ -307,19 +326,25 @@ export async function createProduct(data: ProductFormData): Promise<{ id: string
 }
 
 export async function updateProduct(id: string, data: ProductFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
+        const canonicalSubtitle = (data.subtitle || data.short_description || '').trim();
+        if (canonicalSubtitle.length > 100) {
+            return { error: 'Subtitle / short description cannot exceed 100 characters' };
+        }
+
         const discountedPrice = data.discount_percent > 0 
             ? Math.round(data.base_price * (1 - data.discount_percent / 100) * 100) / 100
             : data.base_price;
 
         await Product.findByIdAndUpdate(id, {
-            name: data.name, slug: data.slug, subtitle: data.subtitle || null,
-            shortDescription: data.short_description || null, description: data.description || null,
+            name: data.name, slug: data.slug, subtitle: canonicalSubtitle || null,
+            shortDescription: canonicalSubtitle || null, description: data.description || null,
             howToUse: data.how_to_use || null, ingredients: data.ingredients || null,
             basePrice: discountedPrice,
             compareAtPrice: data.discount_percent > 0 ? data.base_price : null,
-            discountPercent: data.discount_percent || 0, costPrice: discountedPrice,
+            discountPercent: data.discount_percent || 0, costPrice: data.cost_price ?? null,
             sku: data.sku || null, barcode: data.barcode || null, weightGrams: data.weight_grams,
             isActive: data.is_active, isFeatured: data.is_featured, inStock: data.in_stock,
             stockQuantity: data.stock_quantity || 0, lowStockThreshold: data.low_stock_threshold || 5,
@@ -350,6 +375,7 @@ export async function updateProduct(id: string, data: ProductFormData): Promise<
 }
 
 export async function deleteProduct(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await Product.findByIdAndDelete(id);
@@ -365,6 +391,7 @@ export async function deleteProduct(id: string): Promise<{ error: string | null 
 // ============================================================================
 
 export async function getBrandsAndCategories(): Promise<{ brands: BrandOption[]; categories: CategoryOption[]; sections: SectionOption[] }> {
+    await requireAdminSession();
     await connectToDatabase();
     const [brands, categories, sections] = await Promise.all([
         Brand.find({ isActive: true }).sort('name').lean(),
@@ -384,6 +411,7 @@ export async function getBrandsAndCategories(): Promise<{ brands: BrandOption[];
 // ============================================================================
 
 export async function getAdminBrands(): Promise<AdminBrand[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const brands = await Brand.find().sort({ sortOrder: 1, name: 1 }).lean();
     return brands.map(b => ({
@@ -395,6 +423,7 @@ export async function getAdminBrands(): Promise<AdminBrand[]> {
 }
 
 export async function createBrand(data: BrandFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         const brand = await Brand.create({
@@ -410,6 +439,7 @@ export async function createBrand(data: BrandFormData): Promise<{ id: string | n
 }
 
 export async function updateBrand(id: string, data: BrandFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await Brand.findByIdAndUpdate(id, {
@@ -425,6 +455,7 @@ export async function updateBrand(id: string, data: BrandFormData): Promise<{ er
 }
 
 export async function deleteBrand(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try { await Brand.findByIdAndDelete(id); return { error: null }; }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
@@ -435,6 +466,7 @@ export async function deleteBrand(id: string): Promise<{ error: string | null }>
 // ============================================================================
 
 export async function getAdminSections(): Promise<AdminSection[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const sections = await HomepageSection.find().sort({ sortOrder: 1 }).lean();
     return sections.map(s => ({
@@ -447,6 +479,7 @@ export async function getAdminSections(): Promise<AdminSection[]> {
 }
 
 export async function createSection(data: SectionFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         const section = await HomepageSection.create({
@@ -461,6 +494,7 @@ export async function createSection(data: SectionFormData): Promise<{ id: string
 }
 
 export async function updateSection(id: string, data: SectionFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await HomepageSection.findByIdAndUpdate(id, {
@@ -475,6 +509,7 @@ export async function updateSection(id: string, data: SectionFormData): Promise<
 }
 
 export async function deleteSection(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try { await HomepageSection.findByIdAndDelete(id); return { error: null }; }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
@@ -485,11 +520,14 @@ export async function deleteSection(id: string): Promise<{ error: string | null 
 // ============================================================================
 
 export async function getAdminHeroSlides(): Promise<AdminHeroSlide[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const slides = await HeroSlide.find().sort({ sortOrder: 1, createdAt: -1 }).lean();
     return slides.map(s => ({
         id: String(s._id), title: s.title, subtitle: s.subtitle, cta_text: s.ctaText,
-        cta_link: s.ctaLink, image_url: s.imageUrl, mobile_image_url: s.mobileImageUrl || null,
+        cta_link: s.ctaLink, image_url: s.imageUrl || null, mobile_image_url: s.mobileImageUrl || null,
+        video_url: s.videoUrl || null, video_poster_url: s.videoPosterUrl || null,
+        mobile_video_url: s.mobileVideoUrl || null,
         image_alt: s.imageAlt, background_color: s.backgroundColor, text_color: s.textColor,
         is_active: s.isActive, sort_order: s.sortOrder,
         starts_at: s.startsAt?.toISOString() || null, expires_at: s.expiresAt?.toISOString() || null,
@@ -497,42 +535,363 @@ export async function getAdminHeroSlides(): Promise<AdminHeroSlide[]> {
     }));
 }
 
-export async function createHeroSlide(data: HeroSlideFormData): Promise<{ id: string | null; error: string | null }> {
-    await connectToDatabase();
-    try {
-        const slide = await HeroSlide.create({
-            title: data.title, subtitle: data.subtitle || null, ctaText: data.cta_text || null,
-            ctaLink: data.cta_link || null, imageUrl: data.image_url,
-            mobileImageUrl: data.mobile_image_url || null, imageAlt: data.image_alt || null,
-            backgroundColor: data.background_color || null, textColor: data.text_color || '#ffffff',
-            isActive: data.is_active, sortOrder: data.sort_order,
-        });
-        return { id: String(slide._id), error: null };
-    } catch (err) {
-        return { id: null, error: err instanceof Error ? err.message : 'Failed' };
+async function cleanupOrphanSlideMedia(urlsToClean: (string | null | undefined)[], excludeSlideId?: string) {
+    for (const url of urlsToClean) {
+        if (!url || !url.startsWith('/uploads/')) continue;
+        const filter: Record<string, unknown> = {
+            $or: [
+                { imageUrl: url },
+                { mobileImageUrl: url },
+                { videoUrl: url },
+                { videoPosterUrl: url },
+                { mobileVideoUrl: url },
+            ],
+        };
+        if (excludeSlideId) {
+            filter._id = { $ne: excludeSlideId };
+        }
+        const stillUsed = await HeroSlide.exists(filter);
+        if (!stillUsed) {
+            await deleteUploadedFile(url);
+        }
     }
 }
 
-export async function updateHeroSlide(id: string, data: HeroSlideFormData): Promise<{ error: string | null }> {
+export async function createHeroSlide(data: HeroSlideFormData): Promise<{ id: string | null; error: string | null; status?: number }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
-        await HeroSlide.findByIdAndUpdate(id, {
-            title: data.title, subtitle: data.subtitle || null, ctaText: data.cta_text || null,
-            ctaLink: data.cta_link || null, imageUrl: data.image_url,
-            mobileImageUrl: data.mobile_image_url || null, imageAlt: data.image_alt || null,
-            backgroundColor: data.background_color || null, textColor: data.text_color || '#ffffff',
-            isActive: data.is_active, sortOrder: data.sort_order,
+        if (!data.title?.trim()) return { id: null, error: 'Title is required', status: 422 };
+
+        const mediaCheck = validateHeroSlideMedia({
+            image_url: data.image_url,
+            mobile_image_url: data.mobile_image_url,
+            video_url: data.video_url,
+            mobile_video_url: data.mobile_video_url,
+            video_poster_url: data.video_poster_url,
         });
-        return { error: null };
+        if (!mediaCheck.valid) {
+            return { id: null, error: mediaCheck.error, status: 422 };
+        }
+
+        const slide = await HeroSlide.create({
+            title: data.title.trim(),
+            subtitle: data.subtitle?.trim() || null,
+            ctaText: data.cta_text?.trim() || null,
+            ctaLink: data.cta_link?.trim() || null,
+            imageUrl: mediaCheck.normalized.image_url,
+            mobileImageUrl: mediaCheck.normalized.mobile_image_url,
+            videoUrl: mediaCheck.normalized.video_url,
+            videoPosterUrl: mediaCheck.normalized.video_poster_url,
+            mobileVideoUrl: mediaCheck.normalized.mobile_video_url,
+            imageAlt: data.image_alt?.trim() || null,
+            backgroundColor: data.background_color?.trim() || null,
+            textColor: data.text_color?.trim() || '#ffffff',
+            isActive: data.is_active,
+            sortOrder: data.sort_order,
+        });
+        return { id: String(slide._id), error: null, status: 201 };
     } catch (err) {
-        return { error: err instanceof Error ? err.message : 'Failed' };
+        return { id: null, error: err instanceof Error ? err.message : 'Failed', status: 500 };
+    }
+}
+
+export async function updateHeroSlide(id: string, data: HeroSlideFormData): Promise<{ error: string | null; status?: number }> {
+    await requireAdminSession();
+    await connectToDatabase();
+    try {
+        if (!data.title?.trim()) return { error: 'Title is required', status: 422 };
+
+        const mediaCheck = validateHeroSlideMedia({
+            image_url: data.image_url,
+            mobile_image_url: data.mobile_image_url,
+            video_url: data.video_url,
+            mobile_video_url: data.mobile_video_url,
+            video_poster_url: data.video_poster_url,
+        });
+        if (!mediaCheck.valid) {
+            return { error: mediaCheck.error, status: 422 };
+        }
+
+        const existing = await HeroSlide.findById(id).lean();
+        if (!existing) return { error: 'Slide not found', status: 404 };
+
+        const nextImage = mediaCheck.normalized.image_url;
+        const nextMobileImage = mediaCheck.normalized.mobile_image_url;
+        const nextVideo = mediaCheck.normalized.video_url;
+        const nextPoster = mediaCheck.normalized.video_poster_url;
+        const nextMobileVideo = mediaCheck.normalized.mobile_video_url;
+
+        await HeroSlide.findByIdAndUpdate(id, {
+            title: data.title.trim(),
+            subtitle: data.subtitle?.trim() || null,
+            ctaText: data.cta_text?.trim() || null,
+            ctaLink: data.cta_link?.trim() || null,
+            imageUrl: nextImage,
+            mobileImageUrl: nextMobileImage,
+            videoUrl: nextVideo,
+            videoPosterUrl: nextPoster,
+            mobileVideoUrl: nextMobileVideo,
+            imageAlt: data.image_alt?.trim() || null,
+            backgroundColor: data.background_color?.trim() || null,
+            textColor: data.text_color?.trim() || '#ffffff',
+            isActive: data.is_active,
+            sortOrder: data.sort_order,
+        });
+
+        const replacedUrls: (string | null | undefined)[] = [];
+        if (existing.imageUrl && existing.imageUrl !== nextImage) replacedUrls.push(existing.imageUrl);
+        if (existing.mobileImageUrl && existing.mobileImageUrl !== nextMobileImage) replacedUrls.push(existing.mobileImageUrl);
+        if (existing.videoUrl && existing.videoUrl !== nextVideo) replacedUrls.push(existing.videoUrl);
+        if (existing.videoPosterUrl && existing.videoPosterUrl !== nextPoster) replacedUrls.push(existing.videoPosterUrl);
+        if (existing.mobileVideoUrl && existing.mobileVideoUrl !== nextMobileVideo) replacedUrls.push(existing.mobileVideoUrl);
+        if (replacedUrls.length > 0) {
+            await cleanupOrphanSlideMedia(replacedUrls, id);
+        }
+
+        return { error: null, status: 200 };
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed', status: 500 };
     }
 }
 
 export async function deleteHeroSlide(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
-    try { await HeroSlide.findByIdAndDelete(id); return { error: null }; }
+    try {
+        const existing = await HeroSlide.findById(id).lean();
+        await HeroSlide.findByIdAndDelete(id);
+        if (existing) {
+            await cleanupOrphanSlideMedia([
+                existing.imageUrl,
+                existing.mobileImageUrl,
+                existing.videoUrl,
+                existing.videoPosterUrl,
+                existing.mobileVideoUrl,
+            ]);
+        }
+        return { error: null };
+    }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
+}
+
+// ============================================================================
+// PROMO BANNERS (2x2 Grid)
+// ============================================================================
+
+export interface AdminPromoBanner {
+    id: string;
+    position: number;
+    title: string;
+    image_url: string | null;
+    mobile_image_url: string | null;
+    video_url: string | null;
+    video_poster_url: string | null;
+    link_url: string | null;
+    alt_text: string;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface PromoBannerFormData {
+    position?: number;
+    title: string;
+    image_url?: string | null;
+    mobile_image_url?: string | null;
+    video_url?: string | null;
+    video_poster_url?: string | null;
+    link_url?: string | null;
+    alt_text?: string;
+    is_active?: boolean;
+}
+
+// Validation helpers imported from @/lib/promoBannerUtils
+
+async function cleanupOrphanPromoMedia(urlsToClean: (string | null | undefined)[], excludeBannerId?: string) {
+    for (const url of urlsToClean) {
+        if (!url || !url.startsWith('/uploads/')) continue;
+        const filter: Record<string, unknown> = {
+            $or: [
+                { imageUrl: url },
+                { mobileImageUrl: url },
+                { videoUrl: url },
+                { videoPosterUrl: url },
+            ],
+        };
+        if (excludeBannerId) {
+            filter._id = { $ne: excludeBannerId };
+        }
+        const stillUsed = await PromoBanner.exists(filter);
+        if (!stillUsed) {
+            await deleteUploadedFile(url);
+        }
+    }
+}
+
+export async function getAdminPromoBanners(): Promise<AdminPromoBanner[]> {
+    await requireAdminSession();
+    await connectToDatabase();
+    const banners = await PromoBanner.find().sort({ position: 1 }).lean();
+    return banners.map((b) => ({
+        id: String(b._id),
+        position: b.position,
+        title: b.title,
+        image_url: b.imageUrl,
+        mobile_image_url: b.mobileImageUrl,
+        video_url: b.videoUrl,
+        video_poster_url: b.videoPosterUrl,
+        link_url: b.linkUrl,
+        alt_text: b.altText,
+        is_active: b.isActive,
+        created_at: b.createdAt.toISOString(),
+        updated_at: b.updatedAt.toISOString(),
+    }));
+}
+
+export async function getAdminPromoBannerById(idOrPosition: string | number): Promise<AdminPromoBanner | null> {
+    await requireAdminSession();
+    await connectToDatabase();
+    const query = typeof idOrPosition === 'number' || (!isNaN(Number(idOrPosition)) && Number(idOrPosition) >= 1 && Number(idOrPosition) <= 4)
+        ? { position: Number(idOrPosition) }
+        : { _id: idOrPosition };
+
+    const b = await PromoBanner.findOne(query).lean();
+    if (!b) return null;
+
+    return {
+        id: String(b._id),
+        position: b.position,
+        title: b.title,
+        image_url: b.imageUrl,
+        mobile_image_url: b.mobileImageUrl,
+        video_url: b.videoUrl,
+        video_poster_url: b.videoPosterUrl,
+        link_url: b.linkUrl,
+        alt_text: b.altText,
+        is_active: b.isActive,
+        created_at: b.createdAt.toISOString(),
+        updated_at: b.updatedAt.toISOString(),
+    };
+}
+
+export async function updatePromoBanner(
+    idOrPosition: string | number,
+    data: PromoBannerFormData
+): Promise<{ error: string | null; status?: number }> {
+    await requireAdminSession();
+    await connectToDatabase();
+    try {
+        if (!data.title?.trim()) {
+            return { error: 'Title is required', status: 422 };
+        }
+
+        if (data.link_url && !isValidBannerLink(data.link_url)) {
+            return { error: 'Link URL must be a relative path or an https URL (no javascript: or data: links).', status: 422 };
+        }
+
+        const mediaCheck = validatePromoBannerMedia({
+            image_url: data.image_url,
+            mobile_image_url: data.mobile_image_url,
+            video_url: data.video_url,
+            video_poster_url: data.video_poster_url,
+        });
+        if (!mediaCheck.valid) {
+            return { error: mediaCheck.error, status: 422 };
+        }
+
+        const query = typeof idOrPosition === 'number' || (!isNaN(Number(idOrPosition)) && Number(idOrPosition) >= 1 && Number(idOrPosition) <= 4)
+            ? { position: Number(idOrPosition) }
+            : { _id: idOrPosition };
+
+        const existing = await PromoBanner.findOne(query).lean();
+        if (!existing) {
+            return { error: 'Promo banner not found', status: 404 };
+        }
+
+        const nextImage = mediaCheck.normalized.image_url;
+        const nextMobileImage = mediaCheck.normalized.mobile_image_url;
+        const nextVideo = mediaCheck.normalized.video_url;
+        const nextPoster = mediaCheck.normalized.video_poster_url;
+        const nextLink = data.link_url ? data.link_url.trim() : null;
+        const nextAlt = data.alt_text !== undefined ? data.alt_text.trim() : (existing.altText || data.title.trim());
+        const nextIsActive = data.is_active !== undefined ? Boolean(data.is_active) : existing.isActive;
+
+        await PromoBanner.findByIdAndUpdate(existing._id, {
+            title: data.title.trim(),
+            imageUrl: nextImage,
+            mobileImageUrl: nextMobileImage,
+            videoUrl: nextVideo,
+            videoPosterUrl: nextPoster,
+            linkUrl: nextLink,
+            altText: nextAlt,
+            isActive: nextIsActive,
+            updatedBy: 'admin',
+        });
+
+        const replacedUrls: (string | null | undefined)[] = [];
+        if (existing.imageUrl && existing.imageUrl !== nextImage) replacedUrls.push(existing.imageUrl);
+        if (existing.mobileImageUrl && existing.mobileImageUrl !== nextMobileImage) replacedUrls.push(existing.mobileImageUrl);
+        if (existing.videoUrl && existing.videoUrl !== nextVideo) replacedUrls.push(existing.videoUrl);
+        if (existing.videoPosterUrl && existing.videoPosterUrl !== nextPoster) replacedUrls.push(existing.videoPosterUrl);
+
+        if (replacedUrls.length > 0) {
+            await cleanupOrphanPromoMedia(replacedUrls, String(existing._id));
+        }
+
+        return { error: null, status: 200 };
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed', status: 500 };
+    }
+}
+
+export async function clearPromoBannerMedia(
+    idOrPosition: string | number,
+    mediaField: 'image' | 'mobile_image' | 'video' | 'video_poster'
+): Promise<{ error: string | null; status?: number }> {
+    await requireAdminSession();
+    await connectToDatabase();
+    try {
+        const query = typeof idOrPosition === 'number' || (!isNaN(Number(idOrPosition)) && Number(idOrPosition) >= 1 && Number(idOrPosition) <= 4)
+            ? { position: Number(idOrPosition) }
+            : { _id: idOrPosition };
+
+        const existing = await PromoBanner.findOne(query).lean();
+        if (!existing) return { error: 'Promo banner not found', status: 404 };
+
+        const updateObj: Record<string, null> = {};
+        let urlToCleanup: string | null = null;
+
+        if (mediaField === 'image') {
+            if (!existing.mobileImageUrl && !existing.videoUrl) {
+                return { error: 'Cannot remove image: at least one image or video is required.', status: 422 };
+            }
+            updateObj.imageUrl = null;
+            urlToCleanup = existing.imageUrl;
+        } else if (mediaField === 'mobile_image') {
+            updateObj.mobileImageUrl = null;
+            urlToCleanup = existing.mobileImageUrl;
+        } else if (mediaField === 'video') {
+            if (!existing.imageUrl && !existing.mobileImageUrl) {
+                return { error: 'Cannot remove video: at least one image or video is required.', status: 422 };
+            }
+            updateObj.videoUrl = null;
+            urlToCleanup = existing.videoUrl;
+        } else if (mediaField === 'video_poster') {
+            updateObj.videoPosterUrl = null;
+            urlToCleanup = existing.videoPosterUrl;
+        }
+
+        await PromoBanner.findByIdAndUpdate(existing._id, updateObj);
+
+        if (urlToCleanup) {
+            await cleanupOrphanPromoMedia([urlToCleanup], String(existing._id));
+        }
+
+        return { error: null, status: 200 };
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed', status: 500 };
+    }
 }
 
 // ============================================================================
@@ -540,6 +899,7 @@ export async function deleteHeroSlide(id: string): Promise<{ error: string | nul
 // ============================================================================
 
 export async function getAboutContent(): Promise<AboutContentMap> {
+    await requireAdminSession();
     await connectToDatabase();
     const data = await AboutContent.find().lean();
     const map: AboutContentMap = {};
@@ -548,6 +908,7 @@ export async function getAboutContent(): Promise<AboutContentMap> {
 }
 
 export async function updateAboutSection(sectionKey: string, content: unknown): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await AboutContent.findOneAndUpdate(
@@ -569,6 +930,7 @@ export async function updateAboutSection(sectionKey: string, content: unknown): 
 // ============================================================================
 
 export async function getAdminNavLinks(): Promise<AdminNavLink[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const all = await NavLink.find().populate('linkedCategoryId', 'name').sort({ sortOrder: 1 }).lean();
 
@@ -593,6 +955,7 @@ export async function getAdminNavLinks(): Promise<AdminNavLink[]> {
 }
 
 export async function createNavLink(data: NavLinkFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         const link = await NavLink.create({
@@ -607,6 +970,7 @@ export async function createNavLink(data: NavLinkFormData): Promise<{ id: string
 }
 
 export async function updateNavLink(id: string, data: NavLinkFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await NavLink.findByIdAndUpdate(id, {
@@ -621,6 +985,7 @@ export async function updateNavLink(id: string, data: NavLinkFormData): Promise<
 }
 
 export async function deleteNavLink(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try { await NavLink.findByIdAndDelete(id); return { error: null }; }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
@@ -631,6 +996,7 @@ export async function deleteNavLink(id: string): Promise<{ error: string | null 
 // ============================================================================
 
 export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
+    await requireAdminSession();
     await connectToDatabase();
     
     const DEFAULT_POLICIES = [
@@ -689,7 +1055,7 @@ export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
                         { name: 'Help Center', href: '/help' },
                         { name: 'Delivery Policy', href: '/shipping' },
                         { name: 'Return & Refund Policy', href: '/returns' },
-                        { name: 'Order Tracking', href: '/tracking' }
+                        { name: 'Order Tracking', href: '/track' }
                     ],
                     legal: [
                         { name: 'Privacy Policy', href: '/privacy' },
@@ -721,7 +1087,41 @@ export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
     }));
 }
 
+export async function getAdminNavigationEnabled(): Promise<boolean> {
+    await requireAdminSession();
+    await connectToDatabase();
+    const setting = await SiteSetting.findOne({ key: 'navigation_settings' }).lean();
+    if (setting && typeof setting.value === 'object' && setting.value !== null) {
+        const val = setting.value as Record<string, unknown>;
+        if (typeof val.enabled === 'boolean') {
+            return val.enabled;
+        }
+    }
+    return true;
+}
+
+export async function setAdminNavigationEnabled(enabled: boolean): Promise<{ error: string | null }> {
+    await requireAdminSession();
+    await connectToDatabase();
+    try {
+        await SiteSetting.findOneAndUpdate(
+            { key: 'navigation_settings' },
+            {
+                key: 'navigation_settings',
+                value: { enabled },
+                description: 'Master toggle for category navigation in header and mobile menu',
+                updatedAt: new Date(),
+            },
+            { upsert: true }
+        );
+        return { error: null };
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed' };
+    }
+}
+
 export async function updateSiteSetting(key: string, value: Record<string, unknown>): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await SiteSetting.findOneAndUpdate({ key }, { value, updatedAt: new Date() });
@@ -736,6 +1136,7 @@ export async function updateSiteSetting(key: string, value: Record<string, unkno
 // ============================================================================
 
 export async function getAdminCoupons(): Promise<AdminCoupon[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const coupons = await Coupon.find().sort({ createdAt: -1 }).lean();
     return coupons.map(c => ({
@@ -750,6 +1151,7 @@ export async function getAdminCoupons(): Promise<AdminCoupon[]> {
 }
 
 export async function createCoupon(data: CouponFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         const coupon = await Coupon.create({
@@ -766,6 +1168,7 @@ export async function createCoupon(data: CouponFormData): Promise<{ id: string |
 }
 
 export async function updateCoupon(id: string, data: CouponFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await Coupon.findByIdAndUpdate(id, {
@@ -782,6 +1185,7 @@ export async function updateCoupon(id: string, data: CouponFormData): Promise<{ 
 }
 
 export async function deleteCoupon(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try { await Coupon.findByIdAndDelete(id); return { error: null }; }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
@@ -792,6 +1196,7 @@ export async function deleteCoupon(id: string): Promise<{ error: string | null }
 // ============================================================================
 
 export async function getAdminVisibleChanges(): Promise<AdminVisibleChange[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const changes = await VisibleChange.find()
         .populate('productId', 'name slug basePrice compareAtPrice discountPercent ratingAvg reviewCount images sizes')
@@ -838,6 +1243,7 @@ export async function getAdminVisibleChanges(): Promise<AdminVisibleChange[]> {
 }
 
 export async function createVisibleChange(data: VisibleChangeFormData): Promise<{ id: string | null; error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         const vc = await VisibleChange.create({
@@ -852,6 +1258,7 @@ export async function createVisibleChange(data: VisibleChangeFormData): Promise<
 }
 
 export async function updateVisibleChange(id: string, data: VisibleChangeFormData): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try {
         await VisibleChange.findByIdAndUpdate(id, {
@@ -866,24 +1273,28 @@ export async function updateVisibleChange(id: string, data: VisibleChangeFormDat
 }
 
 export async function deleteVisibleChange(id: string): Promise<{ error: string | null }> {
+    await requireAdminSession();
     await connectToDatabase();
     try { await VisibleChange.findByIdAndDelete(id); return { error: null }; }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
 }
 
 export async function getActiveProductsSimple(): Promise<{ id: string; name: string; slug: string }[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const list = await Product.find({ isActive: true }).select('name slug').sort('name').lean();
     return list.map(p => ({ id: String(p._id), name: p.name, slug: p.slug }));
 }
 
 export async function getAvailableCouponsSimple(): Promise<{ id: string; code: string }[]> {
+    await requireAdminSession();
     await connectToDatabase();
     const list = await Coupon.find({ isActive: true }).sort('code').lean();
     return list.map(c => ({ id: String(c._id), code: c.code }));
 }
 
 export async function getProductCoupon(productId: string): Promise<{ couponId: string; couponPrice: number | null } | null> {
+    await requireAdminSession();
     await connectToDatabase();
     const pc = await ProductCoupon.findOne({ productId }).lean();
     if (!pc) return null;
@@ -891,6 +1302,7 @@ export async function getProductCoupon(productId: string): Promise<{ couponId: s
 }
 
 export async function assignProductCoupon(productId: string, couponId: string | null, couponPrice: number | null): Promise<void> {
+    await requireAdminSession();
     await connectToDatabase();
     // Delete existing assignment
     await ProductCoupon.deleteMany({ productId });

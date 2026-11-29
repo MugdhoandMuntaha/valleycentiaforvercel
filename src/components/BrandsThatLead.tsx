@@ -104,10 +104,6 @@ function MobileBrandLogoCard({
 }
 
 export default function BrandsThatLead({ brands = [], background = '#ffffff' }: BrandsThatLeadProps) {
-    if (!brands || brands.length === 0) {
-        return null;
-    }
-
     // Mobile Auto-scroll & Touch Interaction Refs
     const viewportRef = useRef<HTMLDivElement>(null);
     const groupRef = useRef<HTMLDivElement>(null);
@@ -174,7 +170,7 @@ export default function BrandsThatLead({ brands = [], background = '#ffffff' }: 
 
     // Continuous 24px/sec auto-scroll loop (pauses while touching, resumes ~2s after release)
     useEffect(() => {
-        if (prefersReducedMotion) return;
+        if (prefersReducedMotion || !brands || brands.length === 0) return;
 
         const SPEED = 24; // 24px/sec (within 20-30px/sec required)
 
@@ -212,7 +208,7 @@ export default function BrandsThatLead({ brands = [], background = '#ffffff' }: 
                 clearTimeout(pauseTimerRef.current);
             }
         };
-    }, [prefersReducedMotion]);
+    }, [prefersReducedMotion, brands]);
 
     // Handle scroll wrapping on manual drag/swipe and keep posRef in sync
     const handleScroll = useCallback(() => {
@@ -235,6 +231,10 @@ export default function BrandsThatLead({ brands = [], background = '#ffffff' }: 
             posRef.current = currentLeft;
         }
     }, []);
+
+    if (!brands || brands.length === 0) {
+        return null;
+    }
 
     // Touch handlers for mobile devices
     const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {

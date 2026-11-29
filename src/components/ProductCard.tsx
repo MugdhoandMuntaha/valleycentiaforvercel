@@ -9,6 +9,7 @@ import type { SectionProduct } from '@/data/homeSections';
 import type { ProductCard as DbProductCard } from '@/lib/db/queries';
 import { useCart } from '@/lib/CartContext';
 import { normalizeSize } from '@/lib/cartUtils';
+import { getVariantPrimaryImage } from '@/lib/variantUtils';
 import { useWishlist } from '@/lib/WishlistContext';
 import SizeSelectionModal, { type ProductSize } from '@/components/product/SizeSelectionModal';
 import ProductBadge from '@/components/common/ProductBadge';
@@ -26,8 +27,23 @@ export interface ProductCardProps {
 /** Normalize any input product (DB ProductCard or SectionProduct) into unified SectionProduct shape */
 function normalizeProduct(raw: any): SectionProduct {
     if (!raw) return raw;
+
+    // Canonical subtitle: subtitle takes priority, then short_description / shortDescription.
+    // If raw is already a SectionProduct with mock description, preserve it.
+    // NEVER fall back to long raw.description for DB products.
+    const resolvedSubtitle = (
+        (typeof raw.subtitle === 'string' && raw.subtitle.trim()) ||
+        (typeof raw.short_description === 'string' && raw.short_description.trim()) ||
+        (typeof raw.shortDescription === 'string' && raw.shortDescription.trim()) ||
+        (raw.title && raw.image && typeof raw.description === 'string' ? raw.description.trim() : '')
+    ) || '';
+
     if (raw.title && raw.image !== undefined) {
-        return raw as SectionProduct;
+        return {
+            ...raw,
+            subtitle: resolvedSubtitle || null,
+            description: resolvedSubtitle,
+        } as SectionProduct;
     }
     const badges = raw.badges as { badge: string; label: string | null; color: string | null }[] | null;
     const primaryBadge = badges?.find((b) => b.label) || badges?.[0];
@@ -39,7 +55,8 @@ function normalizeProduct(raw: any): SectionProduct {
         slug: raw.slug || '',
         image: raw.primary_image_url || raw.image || '/no-image.svg',
         title: raw.name || raw.title || '',
-        description: raw.short_description || raw.description || '',
+        subtitle: resolvedSubtitle || null,
+        description: resolvedSubtitle,
         price: Math.ceil(Number(raw.base_price ?? raw.price ?? 0)),
         originalPrice: raw.compare_at_price ? Math.ceil(Number(raw.compare_at_price)) : (raw.originalPrice ? Math.ceil(Number(raw.originalPrice)) : undefined),
         discountPercent: raw.discount_percent !== undefined ? Number(raw.discount_percent) : raw.discountPercent,
@@ -149,15 +166,18 @@ export default function ProductCard({
 
     const handleConfirmAddToCart = () => {
         const finalPrice = selectedSize ? selectedSize.price : item.price;
+        const hasValidDiscount = typeof item.discountPercent === 'number' && item.discountPercent > 0 && item.discountPercent < 100;
         const finalOriginalPrice = selectedSize
-            ? (item.discountPercent ? Math.ceil(selectedSize.price / (1 - item.discountPercent / 100)) : selectedSize.price)
+            ? (hasValidDiscount ? Math.ceil(selectedSize.price / (1 - item.discountPercent! / 100)) : undefined)
             : item.originalPrice;
+
+        const variantImage = getVariantPrimaryImage(item, selectedSize);
 
         addToCart({
             id: String(item.id),
             slug: item.slug,
             name: item.title,
-            image: item.image,
+            image: variantImage,
             price: finalPrice,
             originalPrice: finalOriginalPrice,
             size: normalizeSize(selectedSize?.label),
@@ -294,11 +314,11 @@ export default function ProductCard({
                             </ClampedText>
                         </Link>
 
-                        {/* Description */}
+                        {/* Subtitle / Short Description */}
                         {item.description && (
                             <ClampedText
                                 as="p"
-                                lines={2}
+                                lines={1}
                                 title={item.description}
                                 className="card-desc"
                                 style={{

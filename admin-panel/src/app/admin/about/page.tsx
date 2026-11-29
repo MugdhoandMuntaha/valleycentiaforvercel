@@ -1,8 +1,6 @@
 'use client';
 
-export const dynamic = 'force-dynamic';
-
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
     Save, Loader2, Check, AlertCircle, ChevronDown, ChevronUp, Upload, Trash2, Image as ImageIcon
 } from 'lucide-react';
@@ -52,16 +50,15 @@ export default function AdminAboutPage() {
     // Accordion expand states
     const [expanded, setExpanded] = useState<string>('hero');
 
-    useEffect(() => {
-        loadContent();
+    const flash = useCallback((type: 'ok' | 'err', text: string) => {
+        setMsg({ type, text });
+        setTimeout(() => setMsg(null), 3000);
     }, []);
 
-    async function loadContent() {
+    const loadContent = useCallback(async () => {
         setLoading(true);
         try {
-            console.log('Loading about content from database...');
             const data = await getAboutContent();
-            console.log('Loaded about content data:', data);
             if (data.hero) setHero(prev => ({ ...prev, ...(data.hero as any) }));
             if (data.aboutUs) setAboutUs(prev => ({ ...prev, ...(data.aboutUs as any) }));
             if (data.founder1) setFounder1(prev => ({ ...prev, ...(data.founder1 as any) }));
@@ -70,33 +67,29 @@ export default function AdminAboutPage() {
         } catch (err) {
             console.error('Error loading about content:', err);
             flash('err', 'Failed to load content from database');
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
-    }
+    }, [flash]);
+
+    useEffect(() => {
+        loadContent();
+    }, [loadContent]);
 
     async function saveSection(key: string, content: unknown) {
         setSaving(key);
-        console.log(`Attempting to save section "${key}":`, content);
         try {
             const res = await updateAboutSection(key, content);
-            setSaving(null);
             if (res.error) {
-                console.error(`Error returned when saving section "${key}":`, res.error);
                 flash('err', `Save failed: ${res.error}`);
             } else {
-                console.log(`Successfully saved section "${key}"`);
                 flash('ok', `${key.toUpperCase()} section saved successfully!`);
             }
         } catch (err) {
-            console.error(`Exception thrown when saving section "${key}":`, err);
-            setSaving(null);
             flash('err', `Save failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        } finally {
+            setSaving(null);
         }
-    }
-
-    function flash(type: 'ok' | 'err', text: string) {
-        setMsg({ type, text });
-        setTimeout(() => setMsg(null), 3000);
     }
 
     function toggle(key: string) {
@@ -116,6 +109,7 @@ export default function AdminAboutPage() {
             flash('err', err instanceof Error ? err.message : 'Upload failed');
         } finally {
             setUploading(null);
+            e.target.value = '';
         }
     };
 

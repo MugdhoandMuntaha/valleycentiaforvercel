@@ -29,9 +29,6 @@ export default function ProductCarouselSection({
     const [canScrollLeft, setCanScrollLeft] = useState(false);
     const [canScrollRight, setCanScrollRight] = useState(() => (products && products.length > 2));
 
-    /* guards */
-    if (!products || products.length === 0) return null;
-
     const checkScroll = () => {
         if (!scrollRef.current) return;
         const { scrollLeft, scrollWidth, clientWidth } = scrollRef.current;
@@ -50,6 +47,9 @@ export default function ProductCarouselSection({
             window.removeEventListener('resize', checkScroll);
         };
     }, [products]);
+
+    /* guards */
+    if (!products || products.length === 0) return null;
 
     const scroll = (direction: 'left' | 'right') => {
         if (!scrollRef.current) return;

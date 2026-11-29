@@ -5,30 +5,28 @@ import Link from 'next/link';
 import { Mail, MapPin, Phone, Facebook, Instagram, Twitter, Youtube } from 'lucide-react';
 import Image from 'next/image';
 import { getSiteSettings } from '@/lib/db/queries';
+import { COMPANY_DETAILS } from '@/lib/constants/company';
 
 const DEFAULT_FOOTER_LINKS = {
     shop: [
-        { name: 'New Arrivals', href: '/shop?sort=new' },
+        { name: 'New Arrivals', href: '/shop?sort=newest' },
         { name: 'Best Sellers', href: '/shop?sort=popular' },
-        { name: 'Sale', href: '/shop?sale=true' },
+        { name: 'Sale', href: '/shop?deal=true' },
         { name: 'All Products', href: '/shop' },
     ],
     company: [
         { name: 'About Us', href: '/about' },
         { name: 'Careers', href: '/careers' },
-        { name: 'Press', href: '/press' },
-        { name: 'Blog', href: '/blog' },
     ],
     support: [
-        { name: 'Help Center', href: '/help' },
+        { name: 'Delivery Policy', href: '/shipping' },
+        { name: 'Return & Refund Policy', href: '/returns' },
         { name: 'Contact Us', href: '/about' },
     ],
     legal: [
         { name: 'Privacy Policy', href: '/privacy' },
         { name: 'Terms & Conditions', href: '/terms' },
         { name: 'Cookie Policy', href: '/cookies' },
-        { name: 'Delivery Policy', href: '/shipping' },
-        { name: 'Return & Refund Policy', href: '/returns' },
     ],
 };
 
@@ -47,21 +45,23 @@ export default function Footer() {
     const aboutText = settings?.footer_about_text?.text || 
         'Curating premium fashion and accessories for the modern lifestyle. Quality craftsmanship meets contemporary design.';
 
-    const contactEmail = settings?.footer_contact_info?.email || 'hello@valleycentia.com';
-    const contactPhone = settings?.footer_contact_info?.phone || '+1 (234) 567-890';
-    const contactAddress = settings?.footer_contact_info?.address || 'New York, NY 10001';
+    const contactEmail = settings?.footer_contact_info?.email || COMPANY_DETAILS.supportEmail;
+    const contactPhone = settings?.footer_contact_info?.phone || COMPANY_DETAILS.supportPhone;
+    const contactAddress =
+        settings?.footer_contact_info?.address ||
+        `${COMPANY_DETAILS.corporateAddress.street}, ${COMPANY_DETAILS.corporateAddress.city} ${COMPANY_DETAILS.corporateAddress.postalCode}`;
 
-    const facebookUrl = settings?.footer_social_links?.facebook || '#';
-    const instagramUrl = settings?.footer_social_links?.instagram || '#';
-    const twitterUrl = settings?.footer_social_links?.twitter || '#';
-    const youtubeUrl = settings?.footer_social_links?.youtube || '#';
+    const facebookUrl = settings?.footer_social_links?.facebook || '';
+    const instagramUrl = settings?.footer_social_links?.instagram || '';
+    const twitterUrl = settings?.footer_social_links?.twitter || '';
+    const youtubeUrl = settings?.footer_social_links?.youtube || '';
 
     const socialLinks = [
         { icon: Facebook, href: facebookUrl, label: 'Facebook' },
         { icon: Instagram, href: instagramUrl, label: 'Instagram' },
         { icon: Twitter, href: twitterUrl, label: 'Twitter' },
         { icon: Youtube, href: youtubeUrl, label: 'Youtube' },
-    ];
+    ].filter((s) => typeof s.href === 'string' && s.href.trim() !== '' && s.href.trim() !== '#');
 
     let footerLinks = DEFAULT_FOOTER_LINKS;
     if (settings?.footer_links?.links_json) {
@@ -228,6 +228,8 @@ export default function Footer() {
                         <a
                             key={social.label}
                             href={social.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             aria-label={social.label}
                             style={{
                                 display: 'flex',
@@ -255,7 +257,7 @@ export default function Footer() {
 
                 {/* Payment Methods */}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    {['Visa', 'Mastercard', 'Amex', 'PayPal'].map((method) => (
+                    {['Visa', 'Mastercard', 'bKash', 'Nagad', 'COD'].map((method) => (
                         <span
                             key={method}
                             style={{

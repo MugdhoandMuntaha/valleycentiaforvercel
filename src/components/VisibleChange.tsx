@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Plus, ChevronLeft, ChevronRight, Star } from 'lucide-react';
@@ -9,6 +9,7 @@ import ClampedText from '@/components/common/ClampedText';
 
 export interface TransformationCard {
     id: number | string;
+    productId?: string;
     slug: string;
     beforeImage: string;
     afterImage: string;
@@ -21,6 +22,8 @@ export interface TransformationCard {
     price: number;
     originalPrice: number;
     discountPercent: number;
+    inStock?: boolean;
+    stockQuantity?: number;
 }
 
 interface VisibleChangeProps {
@@ -28,7 +31,7 @@ interface VisibleChangeProps {
 }
 
 export default function VisibleChange({ items }: VisibleChangeProps) {
-    const transformations = items && items.length > 0 ? items : [];
+    const transformations = useMemo(() => (items && items.length > 0 ? items : []), [items]);
     const { addToCart } = useCart();
     const scrollRef = useRef<HTMLDivElement>(null);
     const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -415,16 +418,20 @@ export default function VisibleChange({ items }: VisibleChangeProps) {
                                     {/* Shopping Bag Icon */}
                                     <button
                                         className="vc-cart-btn"
+                                        disabled={item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0)}
+                                        aria-label={item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0) ? `${item.productName} is out of stock` : `Add ${item.productName} to cart`}
                                         onClick={(e) => {
                                             e.preventDefault();
                                             e.stopPropagation();
+                                            if (item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0)) return;
                                             addToCart({
-                                                id: String(item.id),
+                                                id: String(item.productId || item.id),
                                                 slug: item.slug,
                                                 name: item.productName,
                                                 image: item.productThumb,
                                                 price: item.price,
                                                 originalPrice: item.originalPrice,
+                                                stockQuantity: item.stockQuantity,
                                             });
                                         }}
                                         style={{
@@ -433,7 +440,8 @@ export default function VisibleChange({ items }: VisibleChangeProps) {
                                             borderRadius: '50%',
                                             border: '1px solid #e0e0e0',
                                             background: '#ffffff',
-                                            cursor: 'pointer',
+                                            cursor: (item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0)) ? 'not-allowed' : 'pointer',
+                                            opacity: (item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0)) ? 0.45 : 1,
                                             display: 'flex',
                                             alignItems: 'center',
                                             justifyContent: 'center',
@@ -441,6 +449,7 @@ export default function VisibleChange({ items }: VisibleChangeProps) {
                                             transition: 'all 0.2s ease',
                                         }}
                                         onMouseEnter={(e) => {
+                                            if (item.inStock === false || (item.stockQuantity !== undefined && item.stockQuantity <= 0)) return;
                                             e.currentTarget.style.background = '#f5c518';
                                             e.currentTarget.style.borderColor = '#f5c518';
                                         }}

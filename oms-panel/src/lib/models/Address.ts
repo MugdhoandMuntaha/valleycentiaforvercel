@@ -6,6 +6,7 @@ export interface IAddress extends Document {
     label: string;
     fullName: string;
     phone: string;
+    email?: string | null;
     addressLine1: string;
     addressLine2: string | null;
     city: string;
@@ -24,6 +25,7 @@ const AddressSchema = new Schema<IAddress>(
         label: { type: String, default: 'Home' },
         fullName: { type: String, required: true },
         phone: { type: String, required: true },
+        email: { type: String, default: null },
         addressLine1: { type: String, required: true },
         addressLine2: { type: String, default: null },
         city: { type: String, required: true },

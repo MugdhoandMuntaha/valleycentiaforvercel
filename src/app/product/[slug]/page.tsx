@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, use, useMemo } from 'react';
+import React, { useState, useEffect, useRef, use, useMemo, useCallback } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -54,7 +54,9 @@ import {
     type Review
 } from '@/lib/db/queries';
 import { useCart } from '@/lib/CartContext';
+import { saveBuyNowSession } from '@/lib/checkoutSession';
 import { normalizeSize } from '@/lib/cartUtils';
+import { calculateVariantPricing, getVariantPrimaryImage } from '@/lib/variantUtils';
 import { useWishlist } from '@/lib/WishlistContext';
 import { useAuth } from '@/lib/AuthContext';
 import { ProductDetailSkeleton } from '@/components/Skeletons';
@@ -63,17 +65,39 @@ import ProductBadge from '@/components/common/ProductBadge';
 import ClampedText from '@/components/common/ClampedText';
 import ExpandableText from '@/components/common/ExpandableText';
 import StickyActionBar from '@/components/product/StickyActionBar';
+import ShareButton from '@/components/common/ShareButton';
 import ReviewImageGalleryModal from '@/components/product/ReviewImageGalleryModal';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 import type { SectionProduct } from '@/data/homeSections';
 
 /* ===== Local Display Types (matches existing UI) ===== */
+export interface GalleryImage {
+    id: string;
+    url: string;
+    alt: string;
+    variantId: string | null;
+    sizeLabel?: string | null;
+    isPrimary: boolean;
+}
+
+export interface ProductDetailSize {
+    id?: string;
+    label: string;
+    ml: string;
+    price: number;
+    active?: boolean;
+    stockQuantity?: number;
+    imageIds?: string[];
+    primaryImageUrl?: string | null;
+}
+
 interface ProductDetail {
     id: string;
     slug: string;
     title: string;
     subtitle: string;
     images: string[];
+    galleryImages: GalleryImage[];
     price: number;
     originalPrice: number;
     discountPercent: number;
@@ -88,21 +112,74 @@ interface ProductDetail {
     howToUse: string;
     ingredients: string;
     keyBenefits: { icon: string; title: string; desc: string }[];
-    sizes: { label: string; ml: string; price: number; active?: boolean; stockQuantity?: number }[];
+    sizes: ProductDetailSize[];
     inStock: boolean;
     stockQuantity: number;
 }
 
 function mapSupabaseToDisplay(p: SupabaseProduct): ProductDetail {
+    const sizeMap = new Map<string, string>();
+    (p.sizes || []).forEach(s => {
+        if (s.id) {
+            const displayLabel = s.ml ? `${s.label} (${s.ml})` : s.label;
+            sizeMap.set(String(s.id), displayLabel);
+        }
+    });
+
+    const rawImages = (p.images && p.images.length > 0)
+        ? p.images.filter(img => img.url && img.url.trim() !== '')
+        : [];
+
+    const galleryImages: GalleryImage[] = rawImages.length > 0
+        ? rawImages.map(img => {
+            const vId = img.variantId || img.variant_id ? String(img.variantId || img.variant_id) : null;
+            return {
+                id: String(img.id || ''),
+                url: img.url,
+                alt: img.alt || img.altText || p.name,
+                variantId: vId,
+                sizeLabel: vId ? sizeMap.get(vId) || null : null,
+                isPrimary: !!img.isPrimary,
+            };
+        })
+        : [{
+            id: 'fallback',
+            url: '/no-image.svg',
+            alt: p.name,
+            variantId: null,
+            sizeLabel: null,
+            isPrimary: true,
+        }];
+
+    const sizes: ProductDetailSize[] = (p.sizes && p.sizes.length > 0) ? p.sizes.map(s => {
+        const sId = s.id ? String(s.id) : undefined;
+        return {
+            id: sId,
+            label: s.label,
+            ml: s.ml || '',
+            price: Math.ceil(s.price),
+            active: s.is_default,
+            stockQuantity: s.stockQuantity !== undefined ? s.stockQuantity : 0,
+            imageIds: s.imageIds,
+            primaryImageUrl: s.primaryImageUrl || null,
+        };
+    }) : [{
+        id: undefined,
+        label: 'Default',
+        ml: '',
+        price: Math.ceil(p.base_price),
+        active: true,
+        stockQuantity: p.stock_quantity,
+        primaryImageUrl: galleryImages[0]?.url || '/no-image.svg',
+    }];
+
     return {
         id: p.id,
         slug: p.slug,
         title: p.name,
         subtitle: p.subtitle || '',
-        images: (() => {
-            const urls = (p.images && p.images.length > 0) ? p.images.map(img => img.url).filter(url => url && url.trim() !== '') : [];
-            return urls.length > 0 ? urls : ['/no-image.svg'];
-        })(),
+        images: galleryImages.map(g => g.url),
+        galleryImages,
         price: Math.ceil(p.base_price),
         originalPrice: Math.ceil(p.compare_at_price || p.base_price),
         discountPercent: p.discount_percent || 0,
@@ -119,25 +196,28 @@ function mapSupabaseToDisplay(p: SupabaseProduct): ProductDetail {
         howToUse: p.how_to_use || 'Apply as directed.',
         ingredients: p.ingredients || 'See product packaging.',
         keyBenefits: p.key_benefits || [],
-        sizes: (p.sizes && p.sizes.length > 0) ? p.sizes.map(s => ({
-            label: s.label,
-            ml: s.ml || '',
-            price: Math.ceil(s.price),
-            active: s.is_default,
-            stockQuantity: s.stockQuantity !== undefined ? s.stockQuantity : 0,
-        })) : [{ label: 'Default', ml: '', price: Math.ceil(p.base_price), active: true, stockQuantity: p.stock_quantity }],
+        sizes,
         inStock: p.in_stock,
         stockQuantity: p.stock_quantity || 0,
     };
 }
 
 function mapCardToDisplay(p: DBProductCard): ProductDetail {
+    const url = p.primary_image_url || '/no-image.svg';
     return {
         id: p.id,
         slug: p.slug,
         title: p.name,
         subtitle: p.subtitle || '',
-        images: [p.primary_image_url || '/no-image.svg'],
+        images: [url],
+        galleryImages: [{
+            id: 'card-default',
+            url,
+            alt: p.name,
+            variantId: null,
+            sizeLabel: null,
+            isPrimary: true,
+        }],
         price: Math.ceil(p.base_price),
         originalPrice: Math.ceil(p.compare_at_price || p.base_price),
         discountPercent: p.discount_percent || 0,
@@ -154,7 +234,7 @@ function mapCardToDisplay(p: DBProductCard): ProductDetail {
         howToUse: '',
         ingredients: '',
         keyBenefits: [],
-        sizes: [{ label: 'Default', ml: '', price: Math.ceil(p.base_price), active: true }],
+        sizes: [{ label: 'Default', ml: '', price: Math.ceil(p.base_price), active: true, primaryImageUrl: url }],
         inStock: p.in_stock,
         stockQuantity: p.stock_quantity || 0,
     };
@@ -183,6 +263,81 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
     const [related, setRelated] = useState<ProductDetail[]>([]);
     const [loading, setLoading] = useState(true);
     const [freeShippingThreshold, setFreeShippingThreshold] = useState(499);
+    const [selectedSizeIdx, setSelectedSizeIdx] = useState(0);
+
+    // Refetch fresh stock data when window regains focus
+    useEffect(() => {
+        if (!product) return;
+        const handleWindowFocus = () => {
+            getProductPageData(slug).then(res => {
+                if (res && (res as any).product) {
+                    setProduct(mapSupabaseToDisplay((res as any).product));
+                }
+            }).catch(() => {});
+        };
+        window.addEventListener('focus', handleWindowFocus);
+        return () => window.removeEventListener('focus', handleWindowFocus);
+    }, [slug, product]);
+
+    // Deep linking & initial size selection
+    useEffect(() => {
+        if (!product || !product.sizes || product.sizes.length === 0) return;
+
+        let initialIdx = -1;
+        if (typeof window !== 'undefined') {
+            const sp = new URLSearchParams(window.location.search);
+            const param = sp.get('size') || sp.get('variant');
+            if (param) {
+                const clean = decodeURIComponent(param).trim().toLowerCase();
+                initialIdx = product.sizes.findIndex(s => {
+                    if (s.id && s.id.toLowerCase() === clean) return true;
+                    if (s.label && s.label.toLowerCase() === clean) return true;
+                    if (s.ml && s.ml.toLowerCase() === clean) return true;
+                    if (s.ml && s.ml.toLowerCase().replace(/\s+/g, '') === clean.replace(/\s+/g, '')) return true;
+                    if (s.label && s.label.toLowerCase().replace(/\s+/g, '') === clean.replace(/\s+/g, '')) return true;
+                    if (s.label && s.ml && `${s.label} ${s.ml}`.toLowerCase() === clean) return true;
+                    if (s.label && s.ml && `${s.label}${s.ml}`.toLowerCase().replace(/\s+/g, '') === clean.replace(/\s+/g, '')) return true;
+                    if ((normalizeSize(s.label) || '').toLowerCase() === (normalizeSize(clean) || '').toLowerCase()) return true;
+                    return false;
+                });
+            }
+        }
+
+        if (initialIdx < 0) {
+            const activeInStock = product.sizes.findIndex(s => s.active && (s.stockQuantity === undefined || s.stockQuantity > 0));
+            if (activeInStock >= 0) {
+                initialIdx = activeInStock;
+            } else {
+                const fallbackInStock = product.sizes.findIndex(s => s.stockQuantity === undefined || s.stockQuantity > 0);
+                if (fallbackInStock >= 0) {
+                    initialIdx = fallbackInStock;
+                } else {
+                    const defaultIdx = product.sizes.findIndex(s => s.active);
+                    initialIdx = defaultIdx >= 0 ? defaultIdx : 0;
+                }
+            }
+        }
+
+        setSelectedSizeIdx(initialIdx);
+    }, [product]);
+
+    const handleSelectSize = (idx: number) => {
+        if (!product || !product.sizes || !product.sizes[idx]) return;
+        setSelectedSizeIdx(idx);
+
+        if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            const size = product.sizes[idx];
+            const sizeParamVal = (size?.ml || size?.label || '').trim();
+            if (sizeParamVal && size?.label?.trim().toLowerCase() !== 'default') {
+                url.searchParams.set('size', sizeParamVal);
+            } else {
+                url.searchParams.delete('size');
+                url.searchParams.delete('variant');
+            }
+            window.history.replaceState({}, '', url.toString());
+        }
+    };
 
     const handleReviewSubmitted = (rating: number) => {
         setProduct(prev => {
@@ -244,7 +399,11 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
             timeout,
         ]).then((result) => {
             if (cancelled) return;
-            if (!result) return;
+            if (!result) {
+                setProduct(null);
+                setLoading(false);
+                return;
+            }
 
             const { product: dbProduct, related: dbRelated, threshold } = result as {
                 product: any;
@@ -356,12 +515,21 @@ export default function ProductDetailPage({ params }: { params: Promise<{ slug: 
                 }}>
                     {/* Left — Image Gallery */}
                     <div>
-                        <ImageGallery images={product.images} title={product.title} badges={product.badges} />
+                        <ImageGallery
+                            product={product}
+                            selectedSizeIdx={selectedSizeIdx}
+                            onSelectSize={handleSelectSize}
+                        />
                     </div>
 
                     {/* Right — Product Info */}
                     <div>
-                        <ProductInfo product={product} freeShippingThreshold={freeShippingThreshold} />
+                        <ProductInfo
+                            product={product}
+                            selectedSizeIdx={selectedSizeIdx}
+                            onSelectSize={handleSelectSize}
+                            freeShippingThreshold={freeShippingThreshold}
+                        />
                     </div>
                 </div>
             </section>
@@ -392,7 +560,11 @@ function BreadcrumbNav({ product }: { product: ProductDetail }) {
                 Home
             </Link>
             <ChevronRight size={12} style={{ color: '#ccc' }} />
-            <span style={{ color: '#999' }}>{product.category}</span>
+            <Link href={`/shop?category=${encodeURIComponent(product.category)}`} style={{ color: '#999', textDecoration: 'none', transition: 'color 0.2s' }}
+                onMouseEnter={(e) => e.currentTarget.style.color = '#1a1a1a'}
+                onMouseLeave={(e) => e.currentTarget.style.color = '#999'}>
+                {product.category}
+            </Link>
             <ChevronRight size={12} style={{ color: '#ccc' }} />
             <span style={{ color: '#1a1a1a', fontWeight: 500, maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {product.title}
@@ -402,20 +574,129 @@ function BreadcrumbNav({ product }: { product: ProductDetail }) {
 }
 
 /* ===== Image Gallery ===== */
-function ImageGallery({ images, title, badges }: { images: string[]; title: string; badges: { text: string; color: string | null }[] }) {
+function ImageGallery({
+    product,
+    selectedSizeIdx,
+    onSelectSize,
+}: {
+    product: ProductDetail;
+    selectedSizeIdx: number;
+    onSelectSize: (idx: number) => void;
+}) {
+    const currentSize = product.sizes[selectedSizeIdx];
+    const currentSizeId = currentSize?.id;
+
+    // Derived gallery images: Active size images first, followed by shared images, then other variant images
+    const galleryImages = useMemo(() => {
+        const allImages = (product.galleryImages && product.galleryImages.length > 0)
+            ? product.galleryImages
+            : [{
+                id: 'fallback',
+                url: product.images?.[0] || '/no-image.svg',
+                alt: product.title,
+                variantId: null,
+                sizeLabel: null,
+                isPrimary: true,
+            }];
+
+        if (!currentSizeId) {
+            return allImages;
+        }
+
+        const sizeImages = allImages.filter(img => img.variantId === currentSizeId);
+        const sharedImages = allImages.filter(img => !img.variantId);
+        const otherImages = allImages.filter(img => img.variantId && img.variantId !== currentSizeId);
+
+        // Put active size images first (if any), then shared images, then other variant images
+        return [...sizeImages, ...sharedImages, ...otherImages];
+    }, [product.galleryImages, product.images, product.title, currentSizeId]);
+
     const [activeIndex, setActiveIndex] = useState(0);
     const [showLightbox, setShowLightbox] = useState(false);
     const [lightboxIndex, setLightboxIndex] = useState(0);
+    const [imgErrorMap, setImgErrorMap] = useState<Record<string, boolean>>({});
+
+    const thumbnailContainerRef = useRef<HTMLDivElement>(null);
+    const prevSizeIdxRef = useRef<number | null>(selectedSizeIdx);
+
+    // Touch swipe refs for mobile lightbox
+    const touchStartX = useRef<number | null>(null);
+    const touchStartY = useRef<number | null>(null);
+
+    const handleImageError = (id: string) => {
+        setImgErrorMap(prev => ({ ...prev, [id]: true }));
+    };
+
+    const scrollToThumbnail = useCallback((idx: number) => {
+        if (!thumbnailContainerRef.current) return;
+        const container = thumbnailContainerRef.current;
+        const targetThumb = container.children[idx] as HTMLElement | undefined;
+        if (targetThumb && typeof targetThumb.scrollIntoView === 'function') {
+            targetThumb.scrollIntoView({
+                behavior: 'smooth',
+                block: 'nearest',
+                inline: 'center',
+            });
+        }
+    }, []);
+
+    // When selectedSizeIdx changes, reset active image to 0 (the active size's primary image)
+    useEffect(() => {
+        if (prevSizeIdxRef.current !== selectedSizeIdx) {
+            prevSizeIdxRef.current = selectedSizeIdx;
+            setActiveIndex(0);
+            scrollToThumbnail(0);
+            if (showLightbox) {
+                setLightboxIndex(0);
+            }
+        }
+    }, [selectedSizeIdx, showLightbox, scrollToThumbnail]);
 
     const openLightbox = (idx: number) => {
         setLightboxIndex(idx);
         setShowLightbox(true);
     };
 
-    const closeLightbox = () => setShowLightbox(false);
+    const closeLightbox = useCallback(() => setShowLightbox(false), []);
 
-    const goNext = () => setLightboxIndex(i => (i + 1) % images.length);
-    const goPrev = () => setLightboxIndex(i => (i - 1 + images.length) % images.length);
+    // Lightbox navigation syncs selected size on the page if crossing into another variant
+    const syncSizeFromImageIndex = useCallback((idx: number) => {
+        const targetImg = galleryImages[idx];
+        if (targetImg && targetImg.variantId) {
+            const matchedSizeIdx = product.sizes.findIndex(s => s.id === targetImg.variantId);
+            if (matchedSizeIdx >= 0 && matchedSizeIdx !== selectedSizeIdx) {
+                prevSizeIdxRef.current = matchedSizeIdx;
+                onSelectSize(matchedSizeIdx);
+            }
+        }
+    }, [galleryImages, product.sizes, selectedSizeIdx, onSelectSize]);
+
+    const goNext = useCallback(() => {
+        setLightboxIndex(i => {
+            const next = (i + 1) % galleryImages.length;
+            setActiveIndex(next);
+            scrollToThumbnail(next);
+            syncSizeFromImageIndex(next);
+            return next;
+        });
+    }, [galleryImages.length, scrollToThumbnail, syncSizeFromImageIndex]);
+
+    const goPrev = useCallback(() => {
+        setLightboxIndex(i => {
+            const prev = (i - 1 + galleryImages.length) % galleryImages.length;
+            setActiveIndex(prev);
+            scrollToThumbnail(prev);
+            syncSizeFromImageIndex(prev);
+            return prev;
+        });
+    }, [galleryImages.length, scrollToThumbnail, syncSizeFromImageIndex]);
+
+    const selectLightboxThumbnail = (idx: number) => {
+        setLightboxIndex(idx);
+        setActiveIndex(idx);
+        scrollToThumbnail(idx);
+        syncSizeFromImageIndex(idx);
+    };
 
     useOverlayHistory({
         overlayId: 'product-image-lightbox',
@@ -433,10 +714,44 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
         };
         window.addEventListener('keydown', handler);
         return () => window.removeEventListener('keydown', handler);
-    }, [showLightbox]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [showLightbox, closeLightbox, goNext, goPrev]);
+
+    // Touch swipe handlers for Lightbox
+    const handleTouchStart = (e: React.TouchEvent) => {
+        touchStartX.current = e.touches[0].clientX;
+        touchStartY.current = e.touches[0].clientY;
+    };
+
+    const handleTouchEnd = (e: React.TouchEvent) => {
+        if (touchStartX.current === null || touchStartY.current === null) return;
+        const deltaX = e.changedTouches[0].clientX - touchStartX.current;
+        const deltaY = e.changedTouches[0].clientY - touchStartY.current;
+        if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > 40) {
+            if (deltaX < 0) {
+                goNext();
+            } else {
+                goPrev();
+            }
+        }
+        touchStartX.current = null;
+        touchStartY.current = null;
+    };
+
+    const activeImage = galleryImages[activeIndex] || galleryImages[0];
+    const activeLightboxImage = galleryImages[lightboxIndex] || galleryImages[0];
 
     return (
         <>
+            {/* Screen Reader Live Announcement */}
+            <div
+                className="sr-only"
+                aria-live="polite"
+                aria-atomic="true"
+                style={{ position: 'absolute', width: '1px', height: '1px', padding: 0, margin: '-1px', overflow: 'hidden', clip: 'rect(0, 0, 0, 0)', whiteSpace: 'nowrap', border: 0 }}
+            >
+                {`Viewing image ${activeIndex + 1} of ${galleryImages.length}: ${activeImage.sizeLabel ? `Size ${activeImage.sizeLabel}` : 'Product overview'}`}
+            </div>
+
             <motion.div
                 initial={{ opacity: 0, x: -30 }}
                 animate={{ opacity: 1, x: 0 }}
@@ -444,32 +759,64 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                 className="pdp-gallery"
                 style={{ position: 'sticky', top: '80px', display: 'flex', gap: '10px' }}
             >
-                {/* Thumbnails — vertical strip on left */}
-                <div className="pdp-thumbnails" style={{ display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 }}>
-                    {images.map((img, idx) => (
-                        <button
-                            key={idx}
-                            onClick={() => setActiveIndex(idx)}
-                            style={{
-                                width: '60px', height: '60px', borderRadius: '8px', overflow: 'hidden',
-                                border: idx === activeIndex ? '2px solid #2e7d32' : '1.5px solid #eee',
-                                cursor: 'pointer', position: 'relative', background: '#f8f6f3',
-                                transition: 'all 0.25s ease', padding: 0,
-                                opacity: idx === activeIndex ? 1 : 0.65,
-                                transform: idx === activeIndex ? 'scale(1.02)' : 'scale(1)',
+                {/* Thumbnails & Share Button Container */}
+                <div className="pdp-thumbnails-wrapper">
+                    <div className="pdp-thumbnails" ref={thumbnailContainerRef}>
+                        {galleryImages.map((img, idx) => {
+                            const isSelected = idx === activeIndex;
+                            const imgSrc = imgErrorMap[img.id] ? '/no-image.svg' : img.url;
+                            return (
+                                <button
+                                    key={img.id || idx}
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveIndex(idx);
+                                        scrollToThumbnail(idx);
+                                        if (img.variantId) {
+                                            const matched = product.sizes.findIndex(s => s.id === img.variantId);
+                                            if (matched >= 0 && matched !== selectedSizeIdx) {
+                                                prevSizeIdxRef.current = matched;
+                                                onSelectSize(matched);
+                                            }
+                                        }
+                                    }}
+                                    aria-label={`${product.title} thumbnail ${idx + 1} of ${galleryImages.length}${img.sizeLabel ? ` - ${img.sizeLabel}` : ''}`}
+                                    aria-current={isSelected ? 'true' : undefined}
+                                    style={{
+                                        width: '60px', height: '60px', borderRadius: '8px', overflow: 'hidden',
+                                        border: isSelected ? '2px solid #2e7d32' : '1.5px solid #eee',
+                                        cursor: 'pointer', position: 'relative', background: '#f8f6f3',
+                                        transition: 'all 0.25s ease', padding: 0,
+                                        opacity: isSelected ? 1 : 0.65,
+                                        transform: isSelected ? 'scale(1.02)' : 'scale(1)',
+                                        flexShrink: 0,
+                                    }}
+                                    onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.opacity = '0.85'; }}
+                                    onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.opacity = '0.65'; }}
+                                >
+                                    <Image
+                                        src={imgSrc}
+                                        alt={`${product.title} thumbnail ${idx + 1}`}
+                                        fill
+                                        sizes="60px"
+                                        loading="lazy"
+                                        style={{ objectFit: 'cover' }}
+                                        onError={() => handleImageError(img.id)}
+                                    />
+                                </button>
+                            );
+                        })}
+                    </div>
+                    <div className="pdp-share-wrapper">
+                        <ShareButton
+                            product={{
+                                title: product.title,
+                                price: currentSize ? currentSize.price : product.price,
+                                slug: product.slug,
+                                imageUrl: galleryImages[0]?.url || product.images?.[0],
                             }}
-                            onMouseEnter={(e) => { if (idx !== activeIndex) e.currentTarget.style.opacity = '0.85'; }}
-                            onMouseLeave={(e) => { if (idx !== activeIndex) e.currentTarget.style.opacity = '0.65'; }}
-                        >
-                            <Image
-                                src={img}
-                                alt={`${title} thumbnail ${idx + 1}`}
-                                fill
-                                sizes="60px"
-                                style={{ objectFit: 'cover' }}
-                            />
-                        </button>
-                    ))}
+                        />
+                    </div>
                 </div>
 
                 {/* Main Image */}
@@ -492,12 +839,13 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                             style={{ position: 'absolute', inset: 0 }}
                         >
                             <Image
-                                src={images[activeIndex]}
-                                alt={title}
+                                src={imgErrorMap[activeImage.id] ? '/no-image.svg' : activeImage.url}
+                                alt={activeImage.alt || product.title}
                                 fill
                                 sizes="(max-width: 768px) 100vw, 45vw"
                                 style={{ objectFit: 'contain' }}
                                 priority
+                                onError={() => handleImageError(activeImage.id)}
                             />
                         </motion.div>
                     </AnimatePresence>
@@ -514,9 +862,9 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                     </div>
 
                     {/* Badges */}
-                    {badges.length > 0 && (
+                    {product.badges && product.badges.length > 0 && (
                         <div style={{ position: 'absolute', top: '14px', left: '14px', display: 'flex', flexDirection: 'column', gap: '6px', zIndex: 2 }}>
-                            {badges.map((b, i) => (
+                            {product.badges.map((b, i) => (
                                 <ProductBadge
                                     key={i}
                                     badge={b.text}
@@ -526,9 +874,6 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                             ))}
                         </div>
                     )}
-
-
-
                 </div>
             </motion.div>
 
@@ -541,6 +886,8 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                         exit={{ opacity: 0 }}
                         transition={{ duration: 0.25 }}
                         onClick={closeLightbox}
+                        onTouchStart={handleTouchStart}
+                        onTouchEnd={handleTouchEnd}
                         style={{
                             position: 'fixed', inset: 0, zIndex: 9999,
                             background: 'rgba(0,0,0,0.92)', backdropFilter: 'blur(12px)',
@@ -551,6 +898,7 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                         {/* Close Button */}
                         <button
                             onClick={closeLightbox}
+                            aria-label="Close lightbox"
                             style={{
                                 position: 'absolute', top: '20px', right: '24px', zIndex: 10,
                                 background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)',
@@ -566,18 +914,50 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
 
                         {/* Image Counter */}
                         <div style={{
-                            position: 'absolute', top: '28px', left: '50%', transform: 'translateX(-50%)',
+                            position: 'absolute', top: '24px', left: '50%', transform: 'translateX(-50%)',
                             color: 'rgba(255,255,255,0.6)', fontSize: '13px', fontWeight: 600,
                             letterSpacing: '1px',
                         }}>
-                            {lightboxIndex + 1} / {images.length}
+                            {lightboxIndex + 1} / {galleryImages.length}
+                        </div>
+
+                        {/* Size / Variant indicator badge */}
+                        <div style={{
+                            position: 'absolute',
+                            top: '52px',
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            background: 'rgba(255, 255, 255, 0.12)',
+                            border: '1px solid rgba(255, 255, 255, 0.2)',
+                            borderRadius: '20px',
+                            padding: '4px 12px',
+                            color: '#fff',
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            letterSpacing: '0.3px',
+                            backdropFilter: 'blur(8px)',
+                            pointerEvents: 'none',
+                        }}>
+                            <span style={{
+                                width: '6px',
+                                height: '6px',
+                                borderRadius: '50%',
+                                background: activeLightboxImage?.variantId ? '#f5c518' : '#4ade80',
+                            }} />
+                            {activeLightboxImage?.variantId
+                                ? `Size: ${activeLightboxImage?.sizeLabel || 'Selected Variant'}`
+                                : 'Product Overview (All Sizes)'}
                         </div>
 
                         {/* Nav Arrows */}
-                        {images.length > 1 && (
+                        {galleryImages.length > 1 && (
                             <>
                                 <button
                                     onClick={e => { e.stopPropagation(); goPrev(); }}
+                                    aria-label="Previous image"
                                     style={{
                                         position: 'absolute', left: '20px', top: '50%', transform: 'translateY(-50%)',
                                         background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)',
@@ -593,6 +973,7 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                                 </button>
                                 <button
                                     onClick={e => { e.stopPropagation(); goNext(); }}
+                                    aria-label="Next image"
                                     style={{
                                         position: 'absolute', right: '20px', top: '50%', transform: 'translateY(-50%)',
                                         background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)',
@@ -627,17 +1008,18 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                             }}
                         >
                             <Image
-                                src={images[lightboxIndex]}
-                                alt={`${title} - Image ${lightboxIndex + 1}`}
+                                src={imgErrorMap[activeLightboxImage.id] ? '/no-image.svg' : activeLightboxImage.url}
+                                alt={`${product.title} - Image ${lightboxIndex + 1}`}
                                 fill
                                 sizes="85vw"
                                 style={{ objectFit: 'contain', background: '#0a0a0a' }}
                                 priority
+                                onError={() => handleImageError(activeLightboxImage.id)}
                             />
                         </motion.div>
 
                         {/* Thumbnail Strip */}
-                        {images.length > 1 && (
+                        {galleryImages.length > 1 && (
                             <div
                                 onClick={e => e.stopPropagation()}
                                 style={{
@@ -646,33 +1028,64 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
                                     background: 'rgba(255,255,255,0.06)',
                                     backdropFilter: 'blur(8px)',
                                     border: '1px solid rgba(255,255,255,0.08)',
+                                    maxWidth: '90vw',
+                                    overflowX: 'auto',
                                 }}
                             >
-                                {images.map((img, idx) => (
-                                    <button
-                                        key={idx}
-                                        onClick={() => setLightboxIndex(idx)}
-                                        style={{
-                                            width: '52px', height: '52px', borderRadius: '8px',
-                                            overflow: 'hidden', position: 'relative',
-                                            border: idx === lightboxIndex ? '2px solid #f5c518' : '2px solid transparent',
-                                            opacity: idx === lightboxIndex ? 1 : 0.5,
-                                            cursor: 'pointer', padding: 0,
-                                            transition: 'all 0.2s ease',
-                                            transform: idx === lightboxIndex ? 'scale(1.05)' : 'scale(1)',
-                                        }}
-                                        onMouseEnter={e => { if (idx !== lightboxIndex) e.currentTarget.style.opacity = '0.8'; }}
-                                        onMouseLeave={e => { if (idx !== lightboxIndex) e.currentTarget.style.opacity = '0.5'; }}
-                                    >
-                                        <Image
-                                            src={img}
-                                            alt={`${title} thumb ${idx + 1}`}
-                                            fill
-                                            sizes="52px"
-                                            style={{ objectFit: 'cover' }}
-                                        />
-                                    </button>
-                                ))}
+                                {galleryImages.map((img, idx) => {
+                                    const isSelected = idx === lightboxIndex;
+                                    const isSize = Boolean(img.variantId);
+                                    return (
+                                        <button
+                                            key={img.id || idx}
+                                            onClick={() => selectLightboxThumbnail(idx)}
+                                            aria-label={`View image ${idx + 1}`}
+                                            style={{
+                                                width: '52px', height: '52px', borderRadius: '8px',
+                                                overflow: 'hidden', position: 'relative',
+                                                border: isSelected ? '2px solid #f5c518' : '2px solid transparent',
+                                                opacity: isSelected ? 1 : 0.5,
+                                                cursor: 'pointer', padding: 0,
+                                                transition: 'all 0.2s ease',
+                                                transform: isSelected ? 'scale(1.05)' : 'scale(1)',
+                                                flexShrink: 0,
+                                            }}
+                                            onMouseEnter={e => { if (!isSelected) e.currentTarget.style.opacity = '0.8'; }}
+                                            onMouseLeave={e => { if (!isSelected) e.currentTarget.style.opacity = '0.5'; }}
+                                        >
+                                            <Image
+                                                src={imgErrorMap[img.id] ? '/no-image.svg' : img.url}
+                                                alt={`${product.title} thumb ${idx + 1}`}
+                                                fill
+                                                sizes="52px"
+                                                style={{ objectFit: 'cover' }}
+                                                onError={() => handleImageError(img.id)}
+                                            />
+                                            {isSize && (
+                                                <div
+                                                    style={{
+                                                        position: 'absolute',
+                                                        bottom: 0,
+                                                        left: 0,
+                                                        right: 0,
+                                                        background: isSelected ? 'rgba(245, 197, 24, 0.95)' : 'rgba(0,0,0,0.7)',
+                                                        color: isSelected ? '#000' : '#fff',
+                                                        fontSize: '7px',
+                                                        fontWeight: 700,
+                                                        textAlign: 'center',
+                                                        padding: '1px 2px',
+                                                        textTransform: 'uppercase',
+                                                        overflow: 'hidden',
+                                                        textOverflow: 'ellipsis',
+                                                        whiteSpace: 'nowrap',
+                                                    }}
+                                                >
+                                                    {img.sizeLabel?.replace(/.*\(|\)/g, '') || 'Size'}
+                                                </div>
+                                            )}
+                                        </button>
+                                    );
+                                })}
                             </div>
                         )}
                     </motion.div>
@@ -683,17 +1096,18 @@ function ImageGallery({ images, title, badges }: { images: string[]; title: stri
 }
 
 /* ===== Product Info ===== */
-function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetail; freeShippingThreshold: number }) {
+function ProductInfo({
+    product,
+    selectedSizeIdx,
+    onSelectSize,
+    freeShippingThreshold,
+}: {
+    product: ProductDetail;
+    selectedSizeIdx: number;
+    onSelectSize: (idx: number) => void;
+    freeShippingThreshold: number;
+}) {
     const [quantity, setQuantity] = useState(1);
-    const initialSizeIdx = (() => {
-        const idx = product.sizes.findIndex(s => s.active && (s.stockQuantity === undefined || s.stockQuantity > 0));
-        if (idx >= 0) return idx;
-        const fallbackIdx = product.sizes.findIndex(s => s.stockQuantity === undefined || s.stockQuantity > 0);
-        if (fallbackIdx >= 0) return fallbackIdx;
-        const defaultIdx = product.sizes.findIndex(s => s.active);
-        return defaultIdx >= 0 ? defaultIdx : 0;
-    })();
-    const [selectedSizeIdx, setSelectedSizeIdx] = useState(initialSizeIdx);
     const [showAdded, setShowAdded] = useState(false);
     const originalActionsRef = useRef<HTMLDivElement>(null);
     const [isStickyVisible, setIsStickyVisible] = useState(false);
@@ -747,19 +1161,32 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
     }, [isMobile]);
 
     const currentSize = product.sizes[selectedSizeIdx] || product.sizes[0];
-    const isCurrentSizeInStock = product.inStock && (currentSize ? (currentSize.stockQuantity === undefined || currentSize.stockQuantity > 0) : true);
+    const currentStock = currentSize?.stockQuantity !== undefined ? currentSize.stockQuantity : (product.stockQuantity ?? 0);
+    const isCurrentSizeInStock = product.inStock && currentStock > 0;
+
+    // Automatically clamp quantity if current quantity exceeds newly selected size's stock
+    useEffect(() => {
+        setQuantity((prev) => {
+            if (currentStock <= 0) return 1;
+            return prev > currentStock ? currentStock : prev;
+        });
+    }, [selectedSizeIdx, currentStock]);
+
+    const getSelectedSizeImage = () => getVariantPrimaryImage(product, currentSize);
 
     const handleAddToCart = () => {
         if (!isCurrentSizeInStock) return;
+        const unitPrice = currentSize ? currentSize.price : product.price;
+        const pricing = calculateVariantPricing(unitPrice, product.discountPercent, product.originalPrice);
         addToCart({
             id: String(product.id),
             slug: product.slug,
             name: product.title,
-            image: product.images[0],
-            price: currentSize ? currentSize.price : product.price,
-            originalPrice: product.originalPrice,
+            image: getSelectedSizeImage(),
+            price: unitPrice,
+            originalPrice: pricing.strikePrice ?? undefined,
             size: normalizeSize(currentSize?.label),
-            stockQuantity: currentSize.stockQuantity,
+            stockQuantity: currentStock,
         }, quantity);
         setShowAdded(true);
     };
@@ -772,17 +1199,24 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
             btn.style.color = '#fff';
             btn.style.transform = 'translateY(0)';
         }
-        addToCart({
+        const unitPrice = currentSize ? currentSize.price : product.price;
+        const pricing = calculateVariantPricing(unitPrice, product.discountPercent, product.originalPrice);
+        saveBuyNowSession({
             id: String(product.id),
             slug: product.slug,
             name: product.title,
-            image: product.images[0],
-            price: currentSize ? currentSize.price : product.price,
-            originalPrice: product.originalPrice,
+            image: getSelectedSizeImage(),
+            price: unitPrice,
+            originalPrice: pricing.strikePrice ?? undefined,
             size: normalizeSize(currentSize?.label),
-            stockQuantity: currentSize.stockQuantity,
-        }, quantity);
-        router.push('/checkout');
+            stockQuantity: currentStock,
+        }, quantity, `/product/${product.slug}`);
+        try {
+            sessionStorage.removeItem('checkout_coupon');
+        } catch {
+            // ignore storage errors
+        }
+        router.push('/checkout?mode=buy_now');
     };
 
     // Reset the "Added" toast after 2 seconds
@@ -857,13 +1291,15 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
                 </a>
                 <span style={{
                     fontSize: '11px',
-                    color: product.inStock ? '#2e7d32' : '#d32f2f',
+                    color: isCurrentSizeInStock ? '#2e7d32' : '#d32f2f',
                     fontWeight: 600,
-                    background: product.inStock ? '#e8f5e9' : '#ffebee',
+                    background: isCurrentSizeInStock ? '#e8f5e9' : '#ffebee',
                     padding: '3px 10px',
                     borderRadius: '20px',
                 }}>
-                    {product.inStock ? `${product.stockQuantity} In Stock` : 'Out of Stock'}
+                    {isCurrentSizeInStock
+                        ? (currentStock <= 5 ? `Only ${currentStock} left` : `${currentStock} In Stock`)
+                        : 'Out of Stock'}
                 </span>
             </div>
 
@@ -877,25 +1313,20 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
                         ৳{currentSize.price}
                     </span>
                     {(() => {
-                        const strikePrice = product.discountPercent > 0
-                            ? Math.ceil(currentSize.price / (1 - product.discountPercent / 100))
-                            : null;
-                        const discountPct = strikePrice
-                            ? Math.ceil(((strikePrice - currentSize.price) / strikePrice) * 100)
-                            : 0;
+                        const pricing = calculateVariantPricing(currentSize.price, product.discountPercent, product.originalPrice);
                         return (
                             <>
-                                {strikePrice && strikePrice > currentSize.price && (
+                                {pricing.strikePrice && (
                                     <span style={{ fontSize: '16px', color: '#bbb', textDecoration: 'line-through', fontFamily: "'Inter', sans-serif", lineHeight: 1 }}>
-                                        ৳{strikePrice}
+                                        ৳{pricing.strikePrice}
                                     </span>
                                 )}
-                                {discountPct > 0 && (
+                                {pricing.discountPercent > 0 && (
                                     <span style={{
                                         fontSize: '12px', fontWeight: 700, color: '#fff', background: '#2e7d32',
                                         padding: '2px 8px', borderRadius: '5px',
                                     }}>
-                                        {Math.ceil(discountPct)}% OFF
+                                        {pricing.discountPercent}% OFF
                                     </span>
                                 )}
                             </>
@@ -911,13 +1342,17 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
                 <p style={{ fontSize: '12px', fontWeight: 600, color: '#1a1a1a', marginBottom: '6px' }}>
                     Select Size
                 </p>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }} role="radiogroup" aria-label="Select Size">
                     {product.sizes.map((size, idx) => {
                         const isSizeOutOfStock = size.stockQuantity !== undefined && size.stockQuantity <= 0;
+                        const isSelected = selectedSizeIdx === idx;
                         return (
                             <button
-                                key={idx}
-                                onClick={() => setSelectedSizeIdx(idx)}
+                                key={size.id || idx}
+                                type="button"
+                                role="radio"
+                                aria-checked={isSelected}
+                                onClick={() => onSelectSize(idx)}
                                 style={{
                                     padding: '7px 16px', borderRadius: '8px', cursor: 'pointer',
                                     fontSize: '12px', fontWeight: 600, transition: 'all 0.2s ease',
@@ -945,7 +1380,8 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
                                     }
                                 }}
                             >
-                                {size.label}{size.ml ? `  ${size.ml}` : ''} — ৳{size.price}
+                                {(size.label || size.ml || 'Size').trim()}{size.ml && size.label && size.label.trim() !== size.ml.trim() ? ` (${size.ml})` : ''} — ৳{size.price}
+                                {isSizeOutOfStock ? ' (Out of stock)' : ''}
                             </button>
                         );
                     })}
@@ -955,38 +1391,48 @@ function ProductInfo({ product, freeShippingThreshold }: { product: ProductDetai
             {/* Quantity + Wishlist Row */}
             {product.inStock && (
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'stretch', marginBottom: '10px' }}>
-                    {/* Quantity Selector */}
-                    <div style={{
-                        display: 'flex', alignItems: 'center', gap: '0',
-                        border: '2px solid #e0e0e0', borderRadius: '10px', overflow: 'hidden',
-                    }}>
-                        <button onClick={() => setQuantity(Math.max(1, quantity - 1))} style={{
-                            width: '38px', height: '40px', border: 'none', background: '#fafafa',
-                            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            transition: 'background 0.15s',
-                        }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = '#f0f0f0'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
-                        >
-                            <Minus size={14} color="#555" />
-                        </button>
-                        <span style={{
-                            width: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            fontSize: '14px', fontWeight: 700, color: '#1a1a1a', background: '#fff',
+                    {/* Quantity Selector (only when selected size is in stock) */}
+                    {isCurrentSizeInStock && (
+                        <div style={{
+                            display: 'flex', alignItems: 'center', gap: '0',
+                            border: '2px solid #e0e0e0', borderRadius: '10px', overflow: 'hidden',
                         }}>
-                            {quantity}
-                        </span>
-                        <button onClick={() => setQuantity(Math.min(currentSize.stockQuantity !== undefined ? currentSize.stockQuantity : product.stockQuantity, quantity + 1))} style={{
-                            width: '38px', height: '40px', border: 'none', background: '#fafafa',
-                            cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                            transition: 'background 0.15s',
-                        }}
-                            onMouseEnter={(e) => e.currentTarget.style.background = '#f0f0f0'}
-                            onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
-                        >
-                            <Plus size={14} color="#555" />
-                        </button>
-                    </div>
+                            <button
+                                onClick={() => setQuantity(Math.max(1, quantity - 1))}
+                                disabled={quantity <= 1}
+                                style={{
+                                    width: '38px', height: '40px', border: 'none', background: '#fafafa',
+                                    cursor: quantity <= 1 ? 'not-allowed' : 'pointer', opacity: quantity <= 1 ? 0.45 : 1,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    transition: 'background 0.15s',
+                                }}
+                                onMouseEnter={(e) => { if (quantity > 1) e.currentTarget.style.background = '#f0f0f0'; }}
+                                onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
+                            >
+                                <Minus size={14} color="#555" />
+                            </button>
+                            <span style={{
+                                width: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                fontSize: '14px', fontWeight: 700, color: '#1a1a1a', background: '#fff',
+                            }}>
+                                {quantity}
+                            </span>
+                            <button
+                                onClick={() => setQuantity(Math.max(1, Math.min(currentStock, quantity + 1)))}
+                                disabled={quantity >= currentStock}
+                                style={{
+                                    width: '38px', height: '40px', border: 'none', background: '#fafafa',
+                                    cursor: quantity >= currentStock ? 'not-allowed' : 'pointer', opacity: quantity >= currentStock ? 0.45 : 1,
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                    transition: 'background 0.15s',
+                                }}
+                                onMouseEnter={(e) => { if (quantity < currentStock) e.currentTarget.style.background = '#f0f0f0'; }}
+                                onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
+                            >
+                                <Plus size={14} color="#555" />
+                            </button>
+                        </div>
+                    )}
 
                     {/* Wishlist */}
                     <button
@@ -1385,11 +1831,16 @@ function ReviewsSection({
             const params = new URLSearchParams(window.location.search);
             const hasParamIntent = params.get('openReviewForm') === 'true';
             const hasHashIntent = window.location.hash === '#reviews' || window.location.hash === '#write-review-container';
-            const pendingIntent = sessionStorage.getItem(`pending_review_intent_${product.id}`);
+            let pendingIntent: string | null = null;
+            try {
+                pendingIntent = sessionStorage.getItem(`pending_review_intent_${product.id}`);
+            } catch { /* ignore */ }
 
             if (hasParamIntent || pendingIntent || (hasHashIntent && !isWriteOpen)) {
                 setIsWriteOpen(true);
-                sessionStorage.removeItem(`pending_review_intent_${product.id}`);
+                try {
+                    sessionStorage.removeItem(`pending_review_intent_${product.id}`);
+                } catch { /* ignore */ }
 
                 const timer = setTimeout(() => {
                     const el = document.getElementById('write-review-container') || document.getElementById('reviews');
@@ -1408,7 +1859,7 @@ function ReviewsSection({
             }
         };
 
-        checkReviewIntent();
+        return checkReviewIntent();
     }, [product.id, product.slug, isWriteOpen]);
 
     // Restore draft review from sessionStorage on mount or product change
@@ -1648,7 +2099,15 @@ function ReviewsSection({
     };
 
     const handleRemoveUploadedImage = (indexToRemove: number) => {
+        const targetUrl = uploadedImages[indexToRemove];
         setUploadedImages(prev => prev.filter((_, idx) => idx !== indexToRemove));
+        if (targetUrl) {
+            fetch('/api/upload', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: targetUrl }),
+            }).catch(() => {});
+        }
     };
 
     const handleEditImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1798,7 +2257,9 @@ function ReviewsSection({
             setReviews(prev => [newReview, ...prev]);
             setReviewForm(prev => ({ rating: 5, title: '', body: '', location: prev.location }));
             if (typeof window !== 'undefined') {
-                sessionStorage.removeItem(`pending_review_${product.id}`);
+                try {
+                    sessionStorage.removeItem(`pending_review_${product.id}`);
+                } catch { /* ignore */ }
             }
             setUploadedImages([]);
             onReviewSubmitted(reviewForm.rating);
@@ -2177,8 +2638,10 @@ function ReviewsSection({
                                         href={signInReturnUrl}
                                         onClick={() => {
                                             if (typeof window !== 'undefined') {
-                                                sessionStorage.setItem(`pending_review_${product.id}`, JSON.stringify(reviewForm));
-                                                                sessionStorage.setItem(`pending_review_intent_${product.id}`, 'true');
+                                                try {
+                                                    sessionStorage.setItem(`pending_review_${product.id}`, JSON.stringify(reviewForm));
+                                                    sessionStorage.setItem(`pending_review_intent_${product.id}`, 'true');
+                                                } catch { /* ignore */ }
                                             }
                                         }}
                                         style={{
@@ -2207,7 +2670,33 @@ function ReviewsSection({
                                         style={{ overflow: 'hidden', marginBottom: '28px' }}
                                     >
                                         {user ? (
-                                            userExistingReview ? (
+                                            submitted ? (
+                                                <div style={{
+                                                    padding: '24px', background: '#e8f5e9', borderRadius: '12px',
+                                                    color: '#2e7d32', fontSize: '14px', fontWeight: 600, textAlign: 'center',
+                                                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px',
+                                                }}>
+                                                    <div>✓ Thank you! Your review has been submitted and published.</div>
+                                                    {userExistingReview && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                setSubmitted(false);
+                                                                setIsWriteOpen(false);
+                                                                startEditing(userExistingReview);
+                                                            }}
+                                                            style={{
+                                                                padding: '8px 18px', background: '#1a1a1a', color: '#fff',
+                                                                border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600,
+                                                                cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px',
+                                                            }}
+                                                        >
+                                                            <Edit3 size={14} />
+                                                            Edit Your Review
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            ) : userExistingReview ? (
                                                 <div style={{
                                                     background: '#fafafa', borderRadius: '16px', padding: '28px 24px',
                                                     border: '1px solid #e0e0e0', textAlign: 'center',
@@ -2254,32 +2743,7 @@ function ReviewsSection({
                                                         </button>
                                                     </div>
 
-                                                    {submitted ? (
-                                                        <div style={{
-                                                            padding: '24px', background: '#e8f5e9', borderRadius: '12px',
-                                                            color: '#2e7d32', fontSize: '14px', fontWeight: 600, textAlign: 'center',
-                                                            display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '12px',
-                                                        }}>
-                                                            <div>✓ Thank you! Your review has been submitted and published.</div>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setSubmitted(false);
-                                                                    setReviewForm(prev => ({ rating: 5, title: '', body: '', location: prev.location }));
-                                                                    setUploadedImages([]);
-                                                                }}
-                                                                style={{
-                                                                    padding: '8px 18px', background: '#1a1a1a', color: '#fff',
-                                                                    border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 600,
-                                                                    cursor: 'pointer',
-                                                                }}
-                                                            >
-                                                                Write Another Review
-                                                            </button>
-                                                        </div>
-                                                    ) : (
-                                                        <>
-                                                            {submitError && (
+                                                    {submitError && (
                                                                 <div style={{
                                                                     padding: '12px 16px', background: '#ffebee', borderRadius: '10px',
                                                                     color: '#c62828', fontSize: '13px', fontWeight: 600, marginBottom: '16px',
@@ -2422,8 +2886,6 @@ function ReviewsSection({
                                                             >
                                                                 {submitting ? 'Submitting Review...' : 'Submit Review'}
                                                             </button>
-                                                        </>
-                                                    )}
                                                 </div>
                                             )
                                         ) : (
@@ -2681,7 +3143,7 @@ function ReviewsSection({
                                     {/* Review List */}
                             {filteredReviews.length === 0 ? (
                                 <div style={{
-                                    textAlign: 'center', padding: '48px 24px', background: '#fafafa',
+                                    textAlign: 'center', padding: '32px 20px', background: '#fafafa',
                                     borderRadius: '16px', border: '1px dashed #e0e0e0',
                                 }}>
                                     {hasActiveFilters ? (
@@ -3194,7 +3656,7 @@ function ReviewsSection({
                                     marginBottom: '6px',
                                     lineHeight: 1.2,
                                 }}>
-                                    {Number(product.rating || 0).toFixed(1)}({reviews.length} {reviews.length === 1 ? 'Review' : 'Reviews'})
+                                    {Number(product.rating || 0).toFixed(1)}{' '}({+reviews.length} {reviews.length === 1 ? 'Review' : 'Reviews'})
                                 </div>
                                 <div style={{ display: 'flex', justifyContent: 'center', gap: '5px' }}>
                                     {[1, 2, 3, 4, 5].map(s => (
@@ -3248,7 +3710,7 @@ function ReviewsSection({
                                         const authorInitial = ((review.user_name || 'Customer').trim().charAt(0) || 'C').toUpperCase();
 
                                         return (
-                                            <div key={review.id} className="mobile-review-card-item">
+                                            <div key={review.id} id={`mobile-review-${review.id}`} className="mobile-review-card-item">
                                                 {/* Top: Avatar circle + User name + Date + Three dots button */}
                                                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }}>
                                                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
@@ -3580,9 +4042,11 @@ function ReviewsSection({
                                                                     {review.title}
                                                                 </div>
                                                             )}
-                                                            <div>
-                                                                {review.body || 'very good product'}
-                                                            </div>
+                                                            {review.body && (
+                                                                <div>
+                                                                    {review.body}
+                                                                </div>
+                                                            )}
                                                         </div>
 
                                                         {/* Images row: exactly one row, max 3 equal thumbnails, responsive on mobile */}
@@ -3721,7 +4185,7 @@ function ReviewsSection({
                                             type="button"
                                             onClick={() => {
                                                 startEditing(userExistingReview);
-                                                const el = document.getElementById(`review-${userExistingReview.id}`);
+                                                const el = document.getElementById(`mobile-review-${userExistingReview.id}`) || document.getElementById(`review-${userExistingReview.id}`);
                                                 if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
                                             }}
                                             style={{
@@ -3826,6 +4290,10 @@ function ReviewsSection({
                                                     onClick={() => {
                                                         setReviewForm(prev => ({ rating: 5, title: '', body: '', location: prev.location }));
                                                         setUploadedImages([]);
+                                                        try {
+                                                            sessionStorage.removeItem(`pending_review_${product.id}`);
+                                                            sessionStorage.removeItem(`pending_review_intent_${product.id}`);
+                                                        } catch {}
                                                     }}
                                                     style={{
                                                         background: 'none', border: 'none', color: '#888',
@@ -4289,13 +4757,16 @@ function ReviewsSection({
 function toSectionProductFromDetail(p: ProductDetail): SectionProduct {
     const primaryBadge = p.badges?.[0];
     const badgeText = primaryBadge?.text;
+    const activeSize = p.sizes?.find(s => s.active) || p.sizes?.[0];
+    const cardImg = getVariantPrimaryImage(p, activeSize);
 
     return {
         id: p.id,
         slug: p.slug,
-        image: p.images?.[0] || '/no-image.svg',
+        image: cardImg,
         title: p.title,
-        description: p.description || '',
+        subtitle: p.subtitle || null,
+        description: p.subtitle || '',
         price: p.price,
         originalPrice: p.originalPrice,
         discountPercent: p.discountPercent,
@@ -4306,12 +4777,13 @@ function toSectionProductFromDetail(p: ProductDetail): SectionProduct {
         inStock: p.inStock,
         stockQuantity: p.stockQuantity,
         sizes: p.sizes ? p.sizes.map((sz, idx) => ({
-            id: `${p.id}-${sz.label}-${idx}`,
+            id: sz.id || `${p.id}-${sz.label}-${idx}`,
             label: sz.label,
             ml: sz.ml || null,
             price: sz.price,
             is_default: !!sz.active,
             stockQuantity: sz.stockQuantity,
+            primaryImageUrl: sz.primaryImageUrl || null,
         })) : null,
         couponCode: p.couponCode || undefined,
         couponPrice: p.couponPrice || undefined,
@@ -4319,8 +4791,10 @@ function toSectionProductFromDetail(p: ProductDetail): SectionProduct {
 }
 
 function RelatedProducts({ products }: { products: ProductDetail[] }) {
+    if (!products || products.length === 0) return null;
+
     return (
-        <section className="pdp-related-section" style={{ background: '#ffffff', padding: '56px 0 72px' }}>
+        <section className="pdp-related-section" style={{ background: '#ffffff', padding: '0 0 var(--pdp-section-gap, 56px)' }}>
             <div className="pdp-related-container" style={{ maxWidth: '1400px', margin: '0 auto', padding: '0 48px' }}>
                 <h2 style={{
                     fontFamily: "'Outfit', sans-serif", fontSize: '26px', fontWeight: 700,

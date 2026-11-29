@@ -1,20 +1,48 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     ArrowLeft, MapPin, CreditCard, Loader2, Plus, Minus, Shield, Truck, Package,
     Home, Briefcase, Check, X, Lock, Wallet, Edit3, Trash2, Save, Tag, ChevronDown,
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
-import { useCart } from '@/lib/CartContext';
-import { useOverlayHistory } from '@/hooks/useOverlayHistory';
+import { useCart, getCartItemKey } from '@/lib/CartContext';
+import {
+    resolveCheckoutItems,
+    readCheckoutSession,
+    updateBuyNowSessionItems,
+    clearCheckoutSession,
+    savePostPaymentCleanup,
+    type CheckoutSessionPayload,
+} from '@/lib/checkoutSession';
+import {
+    useOverlayHistory,
+    hasActiveOverlay,
+    wasOverlayPopRecentlyHandled,
+    dismissAllOverlaysForNavigation,
+} from '@/hooks/useOverlayHistory';
+import CheckoutLeaveModal from '@/components/checkout/CheckoutLeaveModal';
+import { shouldGuardCheckoutExit, classifyCheckoutAnchorClick } from '@/lib/checkoutLeaveGuard';
 import { CheckoutPageSkeleton } from '@/components/Skeletons';
 import ClampedText from '@/components/common/ClampedText';
+import AddressForm, { isValidBdPhone, normalizeBdPhone, isValidEmail } from '@/components/account/AddressForm';
+import { invalidateRewardsCache } from '@/hooks/useRewards';
 import { getUserAddresses, createAddress, updateAddress, deleteAddress, getSiteSetting, getActiveCoupons } from '@/lib/db/queries';
 import type { UserAddress, AddressFormData, CouponData } from '@/lib/db/queries';
+
+function generateCheckoutIdempotencyKey(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+    }
+    return `ck_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function getCurrentTimestampMs(): number {
+    return Date.now();
+}
 
 const emptyAddress: AddressFormData = {
     label: 'Home', full_name: '', phone: '', address_line_1: '',
@@ -23,9 +51,45 @@ const emptyAddress: AddressFormData = {
 };
 
 export default function CheckoutPage() {
+    return (
+        <Suspense fallback={<CheckoutPageSkeleton />}>
+            <CheckoutContent />
+        </Suspense>
+    );
+}
+
+function CheckoutContent() {
     const { user, loading: authLoading } = useAuth();
-    const { items, totalPrice, clearCart, isHydrated, updateQuantity, removeFromCart } = useCart();
+    const { items, isHydrated, updateQuantity, removeFromCart, removeItemsFromCart } = useCart();
     const router = useRouter();
+    const searchParams = useSearchParams();
+    const modeParam = searchParams.get('mode');
+    const [checkoutSession, setCheckoutSession] = useState<CheckoutSessionPayload | null>(null);
+    const [sessionHydrated, setSessionHydrated] = useState(false);
+
+    useEffect(() => {
+        if (modeParam === 'buy_now' || modeParam === 'selected') {
+            setCheckoutSession(readCheckoutSession());
+        } else {
+            clearCheckoutSession();
+            setCheckoutSession(null);
+        }
+        setSessionHydrated(true);
+    }, [modeParam]);
+
+    const {
+        mode: checkoutMode,
+        items: checkoutItems,
+        selectedCartKeys,
+        returnHref,
+    } = resolveCheckoutItems({
+        modeParam,
+        cartItems: items,
+        session: checkoutSession,
+    });
+
+    const checkoutSubtotal = checkoutItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+    const checkoutItemCount = checkoutItems.reduce((sum, i) => sum + i.quantity, 0);
 
     const [addresses, setAddresses] = useState<UserAddress[]>([]);
     const [selectedAddr, setSelectedAddr] = useState<string | null>(null);
@@ -33,6 +97,7 @@ export default function CheckoutPage() {
     const [showAddrForm, setShowAddrForm] = useState(false);
     const [editingAddrId, setEditingAddrId] = useState<string | null>(null);
     const [addrForm, setAddrForm] = useState<AddressFormData>(emptyAddress);
+    const [seedAddrData, setSeedAddrData] = useState<AddressFormData>(() => ({ ...emptyAddress, email: '' }));
     const [addrSaving, setAddrSaving] = useState(false);
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
@@ -45,72 +110,16 @@ export default function CheckoutPage() {
     const [error, setError] = useState('');
     const [paymentMethod, setPaymentMethod] = useState<'online' | 'cod'>('cod');
     const navigatingAway = useRef(false);
+    const [showLeaveModal, setShowLeaveModal] = useState(false);
+    const allowLeaveRef = useRef(false);
+    const hasGuardHistoryRef = useRef(false);
+    const shouldGuardRef = useRef(false);
+    const showLeaveModalRef = useRef(false);
+    const returnHrefRef = useRef(returnHref);
+    const pendingExitRef = useRef<{ type: 'href'; href: string; isExternal: boolean } | { type: 'back' } | null>(null);
     const [guestEmail, setGuestEmail] = useState('');
     const [agreedToTerms, setAgreedToTerms] = useState(false);
-    const [detectingLocation, setDetectingLocation] = useState(false);
     const [shakeTerms, setShakeTerms] = useState(false);
-
-    const handleDetectLocation = () => {
-        if (typeof window !== 'undefined' && !window.isSecureContext) {
-            setError('Auto-detect requires a secure (HTTPS) connection on mobile devices. Please enter address details manually or use an HTTPS connection.');
-            return;
-        }
-        if (!navigator.geolocation) {
-            setError('Geolocation is not supported by your browser.');
-            return;
-        }
-        setDetectingLocation(true);
-        setError('');
-
-        navigator.geolocation.getCurrentPosition(
-            async (position) => {
-                const { latitude, longitude } = position.coords;
-                try {
-                    const res = await fetch(`/api/geocode?lat=${latitude}&lon=${longitude}`);
-                    const data = await res.json();
-
-                    if (data && data.address) {
-                        const addr = data.address;
-                        const road = addr.road || addr.street || '';
-                        const suburb = addr.suburb || addr.neighbourhood || addr.village || addr.town || '';
-                        const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
-                        const state = (addr.state_district || addr.county || addr.state || '').replace(/\b(District|Division)\b/gi, '').trim();
-                        const postalCode = addr.postcode || '';
-                        const country = addr.country || 'Bangladesh';
-
-                        const line1 = [road, suburb].filter(Boolean).join(', ') || city;
-                        const line2 = addr.suburb || '';
-
-                        const mapped = {
-                            address_line_1: line1,
-                            address_line_2: line2,
-                            city: city,
-                            state: state,
-                            postal_code: postalCode,
-                            country: country,
-                        };
-
-                        setAddrForm(prev => ({
-                            ...prev,
-                            ...mapped,
-                        }));
-                    } else {
-                        setError('Could not retrieve address details for your coordinates.');
-                    }
-                } catch (err) {
-                    setError('Failed to fetch address. Please enter manually.');
-                } finally {
-                    setDetectingLocation(false);
-                }
-            },
-            (err) => {
-                setError(err.message || 'Geolocation access denied.');
-                setDetectingLocation(false);
-            },
-            { enableHighAccuracy: true, timeout: 10000 }
-        );
-    };
-
     const addressSectionRef = useRef<HTMLDivElement>(null);
     const [shakeWarning, setShakeWarning] = useState(false);
     const [blinkAddresses, setBlinkAddresses] = useState(false);
@@ -120,26 +129,48 @@ export default function CheckoutPage() {
     const [shippingFeeOutside, setShippingFeeOutside] = useState(150);
     const [promoCode, setPromoCode] = useState<string | null>(null);
     const [promoDiscount, setPromoDiscount] = useState(0);
+    const [isFreeShippingPromo, setIsFreeShippingPromo] = useState(false);
     const [availableCoupons, setAvailableCoupons] = useState<CouponData[]>([]);
     const [showCouponSelector, setShowCouponSelector] = useState(false);
 
     const selectedAddress = addrForm;
     const isDhaka = selectedAddress?.city?.toLowerCase().includes('dhaka') ?? false;
     const shippingFee = isDhaka ? shippingFeeDhaka : shippingFeeOutside;
-    const shipping = totalPrice >= freeShippingThreshold ? 0 : shippingFee;
-    const grandTotal = Math.ceil(totalPrice - promoDiscount + shipping);
+    const shipping = (isFreeShippingPromo || checkoutSubtotal >= freeShippingThreshold) ? 0 : shippingFee;
+    const grandTotal = Math.max(0, Math.ceil(checkoutSubtotal - promoDiscount + shipping));
+
+    const idempotencyKeyRef = useRef<string | null>(null);
+
+    useEffect(() => {
+        idempotencyKeyRef.current = null;
+    }, [checkoutItems, addrForm, promoCode, paymentMethod]);
 
     useEffect(() => {
         Promise.all([
             getSiteSetting('free_shipping_threshold'),
             getSiteSetting('shipping_fee'),
         ]).then(([threshold, fee]) => {
-            const t = threshold as { amount?: number } | null;
-            const f = fee as { dhaka?: number; outside_dhaka?: number; amount?: number } | null;
-            if (t?.amount) setFreeShippingThreshold(t.amount);
-            if (f?.dhaka) setShippingFeeDhaka(f.dhaka);
-            if (f?.outside_dhaka) setShippingFeeOutside(f.outside_dhaka);
-            if (!f?.dhaka && f?.amount) { setShippingFeeDhaka(f.amount); setShippingFeeOutside(f.amount); }
+            if (typeof threshold === 'number' && Number.isFinite(threshold) && threshold >= 0) {
+                setFreeShippingThreshold(threshold);
+            } else {
+                const t = threshold as { amount?: unknown } | null;
+                if (typeof t?.amount === 'number' && Number.isFinite(t.amount) && t.amount >= 0) {
+                    setFreeShippingThreshold(t.amount);
+                }
+            }
+            if (typeof fee === 'number' && Number.isFinite(fee) && fee >= 0) {
+                setShippingFeeDhaka(fee);
+                setShippingFeeOutside(fee);
+            } else {
+                const f = fee as { dhaka?: unknown; outside_dhaka?: unknown; amount?: unknown } | null;
+                const hasDhaka = typeof f?.dhaka === 'number' && Number.isFinite(f.dhaka) && f.dhaka >= 0;
+                const hasOutside = typeof f?.outside_dhaka === 'number' && Number.isFinite(f.outside_dhaka) && f.outside_dhaka >= 0;
+                const hasAmount = typeof f?.amount === 'number' && Number.isFinite(f.amount) && f.amount >= 0;
+                if (hasDhaka) setShippingFeeDhaka(f!.dhaka as number);
+                if (hasOutside) setShippingFeeOutside(f!.outside_dhaka as number);
+                if (!hasDhaka && hasAmount) setShippingFeeDhaka(f!.amount as number);
+                if (!hasOutside && hasAmount) setShippingFeeOutside(f!.amount as number);
+            }
         }).catch(() => { });
 
         // Fetch coupons
@@ -153,33 +184,44 @@ export default function CheckoutPage() {
             const raw = sessionStorage.getItem('checkout_coupon');
             if (raw) {
                 const couponData = JSON.parse(raw);
-                if (couponData.code && couponData.discount > 0) {
+                if (couponData.code && (couponData.discount > 0 || couponData.freeShipping)) {
                     setPromoCode(couponData.code);
-                    setPromoDiscount(couponData.discount);
+                    setPromoDiscount(Number(couponData.discount) || 0);
+                    setIsFreeShippingPromo(Boolean(couponData.freeShipping));
                 }
             }
         } catch { /* ignore */ }
     }, []);
 
-    const handleApplyCoupon = (coupon: CouponData) => {
+    const computeClientCouponDiscount = (coupon: CouponData, subtotal: number) => {
+        if (coupon.discount_type === 'free_shipping') {
+            return { discount: 0, freeShipping: true };
+        }
         let discount = 0;
         if (coupon.discount_type === 'percentage') {
-            discount = Math.ceil((totalPrice * coupon.discount_value) / 100);
+            discount = Math.round((subtotal * coupon.discount_value) / 100);
             if (coupon.max_discount_amount && discount > coupon.max_discount_amount) {
                 discount = coupon.max_discount_amount;
             }
         } else {
-            discount = coupon.discount_value;
+            discount = Math.min(coupon.discount_value, subtotal);
         }
+        return { discount, freeShipping: false };
+    };
+
+    const handleApplyCoupon = (coupon: CouponData) => {
+        const { discount, freeShipping } = computeClientCouponDiscount(coupon, checkoutSubtotal);
 
         setPromoCode(coupon.code);
         setPromoDiscount(discount);
+        setIsFreeShippingPromo(freeShipping);
         setShowCouponSelector(false);
 
         try {
             sessionStorage.setItem('checkout_coupon', JSON.stringify({
                 code: coupon.code,
-                discount: discount
+                discount,
+                freeShipping,
             }));
         } catch { /* ignore */ }
     };
@@ -187,45 +229,216 @@ export default function CheckoutPage() {
     const handleRemoveCoupon = () => {
         setPromoCode(null);
         setPromoDiscount(0);
+        setIsFreeShippingPromo(false);
         try {
             sessionStorage.removeItem('checkout_coupon');
         } catch { /* ignore */ }
     };
 
-    // Recalculate coupon discount if subtotal (totalPrice) changes
+    // Recalculate coupon discount if subtotal (checkoutSubtotal) changes
     useEffect(() => {
         if (promoCode && availableCoupons.length > 0) {
             const activeCoupon = availableCoupons.find(c => c.code === promoCode);
             if (activeCoupon) {
-                if (totalPrice < activeCoupon.minimum_order_value) {
+                if (checkoutSubtotal < activeCoupon.minimum_order_value) {
                     handleRemoveCoupon();
                 } else {
-                    let discount = 0;
-                    if (activeCoupon.discount_type === 'percentage') {
-                        discount = Math.ceil((totalPrice * activeCoupon.discount_value) / 100);
-                        if (activeCoupon.max_discount_amount && discount > activeCoupon.max_discount_amount) {
-                            discount = activeCoupon.max_discount_amount;
-                        }
-                    } else {
-                        discount = activeCoupon.discount_value;
-                    }
+                    const { discount, freeShipping } = computeClientCouponDiscount(activeCoupon, checkoutSubtotal);
                     setPromoDiscount(discount);
+                    setIsFreeShippingPromo(freeShipping);
                     try {
                         sessionStorage.setItem('checkout_coupon', JSON.stringify({
                             code: activeCoupon.code,
-                            discount: discount
+                            discount,
+                            freeShipping,
                         }));
                     } catch { /* ignore */ }
                 }
             }
         }
-    }, [totalPrice, promoCode, availableCoupons]);
+    }, [checkoutSubtotal, promoCode, availableCoupons]);
 
     useEffect(() => {
-        if (isHydrated && !authLoading && items.length === 0 && !navigatingAway.current) {
-            router.push('/cart');
+        if (!sessionHydrated || authLoading || navigatingAway.current) return;
+        if (checkoutMode === 'buy_now') {
+            if (checkoutItems.length === 0) {
+                allowLeaveRef.current = true;
+                shouldGuardRef.current = false;
+                hasGuardHistoryRef.current = false;
+                dismissAllOverlaysForNavigation();
+                router.replace('/shop');
+            }
+            return;
         }
-    }, [items, authLoading, router, isHydrated]);
+        if (isHydrated && checkoutItems.length === 0) {
+            allowLeaveRef.current = true;
+            shouldGuardRef.current = false;
+            hasGuardHistoryRef.current = false;
+            dismissAllOverlaysForNavigation();
+            router.replace('/cart');
+        }
+    }, [checkoutMode, checkoutItems.length, authLoading, router, isHydrated, sessionHydrated]);
+
+    // ── Unconfirmed Order Leave Guard (Links, Back Navigation, Tab Close/Refresh) ──
+    const isGuardEligible = isHydrated && sessionHydrated && !authLoading && checkoutItemCount > 0 && !paying;
+
+    useEffect(() => {
+        showLeaveModalRef.current = showLeaveModal;
+        returnHrefRef.current = returnHref;
+        shouldGuardRef.current = shouldGuardCheckoutExit({
+            isHydrated,
+            sessionHydrated,
+            authLoading,
+            checkoutItemCount,
+            isPaying: paying,
+            isNavigatingAway: navigatingAway.current,
+            isLeaveConfirmed: allowLeaveRef.current,
+        });
+
+        if (
+            typeof window !== 'undefined' &&
+            shouldGuardRef.current &&
+            !hasGuardHistoryRef.current &&
+            !window.history.state?.__vcCheckoutGuard
+        ) {
+            try {
+                window.history.pushState(
+                    { ...(window.history.state || {}), __vcCheckoutGuard: true },
+                    '',
+                    window.location.href
+                );
+                hasGuardHistoryRef.current = true;
+            } catch {
+                // Ignore restricted history state environments
+            }
+        }
+    }, [isHydrated, sessionHydrated, authLoading, checkoutItemCount, paying, showLeaveModal, returnHref]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !isGuardEligible) return;
+
+        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+            if (!shouldGuardRef.current || navigatingAway.current || allowLeaveRef.current) return;
+            e.preventDefault();
+            e.returnValue = '';
+        };
+
+        const handleDocumentClick = (e: MouseEvent) => {
+            if (!shouldGuardRef.current || navigatingAway.current || allowLeaveRef.current || showLeaveModalRef.current) {
+                return;
+            }
+            const targetEl = e.target as HTMLElement | null;
+            if (!targetEl || targetEl.closest('[data-checkout-leave-modal="true"]')) {
+                return;
+            }
+            const anchor = targetEl.closest('a[href]') as HTMLAnchorElement | null;
+            if (!anchor) return;
+
+            const decision = classifyCheckoutAnchorClick({
+                href: anchor.getAttribute('href'),
+                target: anchor.getAttribute('target'),
+                hasDownload: anchor.hasAttribute('download'),
+                metaKey: e.metaKey,
+                ctrlKey: e.ctrlKey,
+                shiftKey: e.shiftKey,
+                altKey: e.altKey,
+                button: e.button,
+                currentOrigin: window.location.origin,
+                currentPathname: window.location.pathname,
+            });
+
+            if (decision.shouldIntercept && decision.destinationHref) {
+                e.preventDefault();
+                e.stopPropagation();
+                pendingExitRef.current = {
+                    type: 'href',
+                    href: decision.destinationHref,
+                    isExternal: decision.isExternal,
+                };
+                setShowLeaveModal(true);
+            }
+        };
+
+        const handlePopState = () => {
+            if (!shouldGuardRef.current || navigatingAway.current || allowLeaveRef.current) {
+                return;
+            }
+            // Let active drawers/modals (like delete confirmation or AI chat drawer) unwind via useOverlayHistory first
+            if (hasActiveOverlay() || wasOverlayPopRecentlyHandled(150)) {
+                return;
+            }
+            if (showLeaveModalRef.current) {
+                try {
+                    window.history.pushState(
+                        { ...(window.history.state || {}), __vcCheckoutGuard: true },
+                        '',
+                        window.location.href
+                    );
+                    hasGuardHistoryRef.current = true;
+                } catch {}
+                return;
+            }
+
+            // Keep the user on /checkout while displaying the leave warning modal
+            try {
+                window.history.pushState(
+                    { ...(window.history.state || {}), __vcCheckoutGuard: true },
+                    '',
+                    window.location.href
+                );
+                hasGuardHistoryRef.current = true;
+            } catch {}
+            pendingExitRef.current = { type: 'back' };
+            setShowLeaveModal(true);
+        };
+
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        document.addEventListener('click', handleDocumentClick, true);
+        window.addEventListener('popstate', handlePopState);
+
+        return () => {
+            window.removeEventListener('beforeunload', handleBeforeUnload);
+            document.removeEventListener('click', handleDocumentClick, true);
+            window.removeEventListener('popstate', handlePopState);
+        };
+    }, [isGuardEligible]);
+
+    const handleStayOnCheckout = useCallback(() => {
+        pendingExitRef.current = null;
+        setShowLeaveModal(false);
+    }, []);
+
+    const handleConfirmLeaveCheckout = useCallback(() => {
+        allowLeaveRef.current = true;
+        navigatingAway.current = true;
+        shouldGuardRef.current = false;
+        setShowLeaveModal(false);
+        dismissAllOverlaysForNavigation();
+
+        const exit = pendingExitRef.current;
+        pendingExitRef.current = null;
+
+        if (exit?.type === 'href') {
+            if (exit.isExternal) {
+                hasGuardHistoryRef.current = false;
+                window.location.assign(exit.href);
+            } else if (hasGuardHistoryRef.current) {
+                hasGuardHistoryRef.current = false;
+                router.replace(exit.href);
+            } else {
+                router.push(exit.href);
+            }
+            return;
+        }
+
+        if (hasGuardHistoryRef.current && typeof window !== 'undefined' && window.history.length > 2) {
+            hasGuardHistoryRef.current = false;
+            window.history.go(-2);
+        } else {
+            hasGuardHistoryRef.current = false;
+            router.replace(returnHrefRef.current || '/cart');
+        }
+    }, [router]);
 
     const loadAddresses = useCallback(async () => {
         if (!user) return;
@@ -236,11 +449,11 @@ export default function CheckoutPage() {
         // Auto fill form with default or first address
         const defaultAddr = data.find(a => a.is_default) || data[0];
         if (defaultAddr) {
-            setSelectedAddr(defaultAddr.id);
-            setAddrForm({
+            const seeded: AddressFormData = {
                 label: defaultAddr.label || 'Home',
                 full_name: defaultAddr.full_name || '',
                 phone: defaultAddr.phone || '',
+                email: user.email || '',
                 address_line_1: defaultAddr.address_line_1 || '',
                 address_line_2: defaultAddr.address_line_2 || '',
                 city: defaultAddr.city || '',
@@ -249,8 +462,17 @@ export default function CheckoutPage() {
                 country: defaultAddr.country || 'Bangladesh',
                 landmark: defaultAddr.landmark || '',
                 is_default: defaultAddr.is_default || false,
-            });
+            };
+            setSelectedAddr(defaultAddr.id);
+            setAddrForm(seeded);
+            setSeedAddrData(seeded);
             setEditingAddrId(defaultAddr.id);
+        } else {
+            const emptyWithEmail: AddressFormData = { ...emptyAddress, email: user.email || '' };
+            setSelectedAddr(null);
+            setAddrForm(emptyWithEmail);
+            setSeedAddrData(emptyWithEmail);
+            setEditingAddrId(null);
         }
         setAddrLoading(false);
     }, [user]);
@@ -269,42 +491,58 @@ export default function CheckoutPage() {
         }
     }, [user]);
 
-    const handleAddrSave = async () => {
-        if (!user) return;
-        const state = addrForm.state?.trim() || '';
-        const postal_code = addrForm.postal_code?.trim() || '';
-        const country = addrForm.country?.trim() || 'Bangladesh';
-        const label = addrForm.label?.trim() || 'Home';
+    const handleAddressFieldChange = useCallback((patch: Partial<AddressFormData>) => {
+        if (patch.email !== undefined) {
+            setGuestEmail(patch.email || '');
+        }
+        setAddrForm(prev => ({
+            ...prev,
+            ...patch,
+        }));
+    }, []);
 
-        const updatedAddrForm = {
-            ...addrForm,
+    const handleCheckoutAddressSubmit = async (data: AddressFormData) => {
+        setAddrForm(data);
+        setSeedAddrData({ ...data, email: data.email ?? guestEmail });
+        if (data.email !== undefined) {
+            setGuestEmail(data.email || '');
+        }
+        if (!user) {
+            // For guests, address is staged in addrForm state for order submission
+            return;
+        }
+
+        const state = data.state?.trim() || '';
+        const postal_code = data.postal_code?.trim() || '';
+        const country = data.country?.trim() || 'Bangladesh';
+        const label = data.label?.trim() || 'Home';
+
+        const updatedAddrForm: AddressFormData = {
+            ...data,
             state,
             postal_code,
             country,
             label,
         };
 
-        if (!updatedAddrForm.full_name || !updatedAddrForm.phone || !updatedAddrForm.address_line_1 || !updatedAddrForm.city || !updatedAddrForm.state) {
-            setError('Please fill all required fields'); return;
-        }
         setAddrSaving(true);
         setError('');
         let newAddrId = editingAddrId;
         if (editingAddrId) {
             const res = await updateAddress(editingAddrId, user.id, updatedAddrForm);
             setAddrSaving(false);
-            if (res.error) { setError(res.error); return; }
+            if (res.error) { setError(res.error); return res; }
         } else {
             const res = await createAddress(user.id, updatedAddrForm);
             setAddrSaving(false);
-            if (res.error) { setError(res.error); return; }
+            if (res.error) { setError(res.error); return res; }
             if (res.id) {
                 newAddrId = res.id;
                 setSelectedAddr(res.id);
             }
         }
-        const data = await getUserAddresses(user.id);
-        setAddresses(data);
+        const refreshed = await getUserAddresses(user.id);
+        setAddresses(refreshed);
         if (newAddrId) {
             setEditingAddrId(newAddrId);
             setSelectedAddr(newAddrId);
@@ -313,11 +551,13 @@ export default function CheckoutPage() {
 
     const handleAddrDelete = async () => {
         if (!deleteConfirmId) return;
-        await deleteAddress(deleteConfirmId);
+        await deleteAddress(deleteConfirmId, user?.id);
         if (selectedAddr === deleteConfirmId) {
+            const cleared: AddressFormData = { ...emptyAddress, email: guestEmail || user?.email || '' };
             setSelectedAddr(null);
             setEditingAddrId(null);
-            setAddrForm(emptyAddress);
+            setAddrForm(cleared);
+            setSeedAddrData(cleared);
         }
         setDeleteConfirmId(null);
         await loadAddresses();
@@ -330,12 +570,13 @@ export default function CheckoutPage() {
             setTimeout(() => setShakeTerms(false), 500);
             return;
         }
-        
-        if (guestEmail && !guestEmail.includes('@')) {
+
+        const trimmedGuestEmail = guestEmail.trim();
+        if (trimmedGuestEmail && !isValidEmail(trimmedGuestEmail)) {
             setError('Please enter a valid email address');
             return;
         }
-        let email = guestEmail || (user ? user.email : '') || 'guest@valleycentia.com';
+        const email = trimmedGuestEmail || (user ? user.email : null) || null;
 
         const state = addrForm.state?.trim() || '';
         const postal_code = addrForm.postal_code?.trim() || '';
@@ -344,6 +585,10 @@ export default function CheckoutPage() {
 
         const addr = {
             ...addrForm,
+            full_name: addrForm.full_name?.trim() || '',
+            phone: addrForm.phone?.trim() || '',
+            address_line_1: addrForm.address_line_1?.trim() || '',
+            city: addrForm.city?.trim() || '',
             state,
             postal_code,
             country,
@@ -362,14 +607,30 @@ export default function CheckoutPage() {
             return;
         }
 
+        if (!isValidBdPhone(addr.phone)) {
+            setError('Please enter a valid 11-digit mobile number (e.g. 017XXXXXXXX).');
+            return;
+        }
+        addr.phone = normalizeBdPhone(addr.phone);
+
         setPaying(true);
         setError('');
 
         try {
+            const backendCheckoutMode =
+                checkoutMode === 'buy_now'
+                    ? 'buy_now'
+                    : checkoutMode === 'cart_selected'
+                        ? 'selected'
+                        : 'cart';
+            if (!idempotencyKeyRef.current) {
+                idempotencyKeyRef.current = generateCheckoutIdempotencyKey();
+            }
+            const idempotencyKey = idempotencyKeyRef.current;
+
             const orderPayload = {
-                userId: user ? user.id : 'guest',
+                items: checkoutItems.map(i => ({ id: i.id, name: i.name, image: i.image, slug: i.slug, size: i.size, quantity: i.quantity, price: i.price })),
                 email: email,
-                items: items.map(i => ({ id: i.id, name: i.name, image: i.image, slug: i.slug, size: i.size, quantity: i.quantity, price: i.price })),
                 address: {
                     full_name: addr.full_name,
                     phone: addr.phone,
@@ -380,32 +641,47 @@ export default function CheckoutPage() {
                     postal_code: addr.postal_code,
                     country: addr.country,
                 },
-                subtotal: totalPrice,
-                shipping,
-                tax: 0,
-                total: grandTotal,
+                couponCode: promoCode || undefined,
+                checkoutMode: backendCheckoutMode,
             };
 
             if (paymentMethod === 'cod') {
                 const res = await fetch('/api/payment/cod', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Idempotency-Key': idempotencyKey,
+                    },
                     body: JSON.stringify(orderPayload),
                 });
                 const data = await res.json();
                 if (data.success) {
-                    sessionStorage.setItem('cod_order', JSON.stringify({
-                        orderNumber: data.orderNumber,
-                        items: data.items,
-                        address: orderPayload.address,
-                        subtotal: totalPrice,
-                        shipping,
-                        total: grandTotal,
-                        promoCode: promoCode || undefined,
-                        promoDiscount: promoDiscount > 0 ? promoDiscount : undefined,
-                    }));
+                    const verifiedSubtotal = typeof data.subtotal === 'number' ? data.subtotal : checkoutSubtotal;
+                    const verifiedShipping = typeof data.shipping === 'number' ? data.shipping : shipping;
+                    const verifiedTotal = typeof data.total === 'number' ? data.total : grandTotal;
+                    const verifiedDiscount = typeof data.discountAmount === 'number' ? data.discountAmount : promoDiscount;
+
+                    try {
+                        sessionStorage.setItem('cod_order', JSON.stringify({
+                            orderNumber: data.orderNumber,
+                            items: data.items,
+                            address: orderPayload.address,
+                            subtotal: verifiedSubtotal,
+                            shipping: verifiedShipping,
+                            total: verifiedTotal,
+                            promoCode: promoCode || undefined,
+                            promoDiscount: verifiedDiscount > 0 ? verifiedDiscount : undefined,
+                        }));
+                    } catch { /* ignore */ }
                     navigatingAway.current = true;
-                    clearCart();
+                    allowLeaveRef.current = true;
+                    shouldGuardRef.current = false;
+                    if (checkoutMode !== 'buy_now') {
+                        removeItemsFromCart(selectedCartKeys);
+                    }
+                    clearCheckoutSession();
+                    try { sessionStorage.removeItem('checkout_coupon'); } catch { /* ignore */ }
+                    invalidateRewardsCache();
                     window.location.replace('/checkout/cod-confirmed');
                 } else {
                     setError(data.error || 'Failed to place order');
@@ -414,12 +690,24 @@ export default function CheckoutPage() {
             } else {
                 const res = await fetch('/api/payment/init', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Idempotency-Key': idempotencyKey,
+                    },
                     body: JSON.stringify(orderPayload),
                 });
                 const data = await res.json();
                 if (data.url) {
-                    window.location.href = data.url;
+                    savePostPaymentCleanup({
+                        mode: checkoutMode,
+                        purchasedCartKeys: checkoutMode === 'buy_now' ? [] : selectedCartKeys,
+                        eligibleAmount: Math.max(0, checkoutSubtotal - promoDiscount),
+                        createdAt: getCurrentTimestampMs(),
+                    });
+                    navigatingAway.current = true;
+                    allowLeaveRef.current = true;
+                    shouldGuardRef.current = false;
+                    window.location.assign(data.url);
                 } else {
                     setError(data.error || 'Payment initiation failed');
                     setPaying(false);
@@ -431,7 +719,7 @@ export default function CheckoutPage() {
         }
     };
 
-    if (authLoading || !isHydrated) {
+    if (authLoading || !isHydrated || !sessionHydrated) {
         return <CheckoutPageSkeleton />;
     }
 
@@ -440,8 +728,8 @@ export default function CheckoutPage() {
             {/* ── Header ── */}
             <div className="co-header">
                 <div className="co-header-inner">
-                    <Link href="/cart" className="co-back-link">
-                        <ArrowLeft size={15} /> Back to Cart
+                    <Link href={returnHref} className="co-back-link">
+                        <ArrowLeft size={15} /> {checkoutMode === 'buy_now' ? 'Back to Product' : 'Back to Cart'}
                     </Link>
                     <h1 className="co-title" style={{color:'black'}}>Checkout</h1>
                 </div>
@@ -527,10 +815,11 @@ export default function CheckoutPage() {
                                                     setSelectedAddr(addrId);
                                                     const selected = addresses.find(a => a.id === addrId);
                                                     if (selected) {
-                                                        setAddrForm({
+                                                        const seeded: AddressFormData = {
                                                             label: selected.label || 'Home',
                                                             full_name: selected.full_name || '',
                                                             phone: selected.phone || '',
+                                                            email: guestEmail || user?.email || '',
                                                             address_line_1: selected.address_line_1 || '',
                                                             address_line_2: selected.address_line_2 || '',
                                                             city: selected.city || '',
@@ -539,10 +828,14 @@ export default function CheckoutPage() {
                                                             country: selected.country || 'Bangladesh',
                                                             landmark: selected.landmark || '',
                                                             is_default: selected.is_default || false,
-                                                        });
+                                                        };
+                                                        setAddrForm(seeded);
+                                                        setSeedAddrData(seeded);
                                                         setEditingAddrId(selected.id);
                                                     } else {
-                                                        setAddrForm(emptyAddress);
+                                                        const cleared: AddressFormData = { ...emptyAddress, email: guestEmail || user?.email || '' };
+                                                        setAddrForm(cleared);
+                                                        setSeedAddrData(cleared);
                                                         setEditingAddrId(null);
                                                     }
                                                 }}
@@ -557,91 +850,15 @@ export default function CheckoutPage() {
                                         </div>
                                     )}
 
-                                    {/* Auto Detect Location Button */}
-                                    <button
-                                        type="button"
-                                        disabled={detectingLocation}
-                                        onClick={handleDetectLocation}
-                                        style={{
-                                            display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px',
-                                            width: '100%', padding: '12px', background: '#fafafa', border: '1.5px solid #e0e0e0',
-                                            borderRadius: '10px', fontSize: '13px', fontWeight: 600, color: '#1a1a1a',
-                                            cursor: detectingLocation ? 'not-allowed' : 'pointer', transition: 'all 0.2s',
-                                            fontFamily: "'Inter', sans-serif", marginBottom: '6px'
-                                        }}
-                                        onMouseEnter={e => { if (!detectingLocation) { e.currentTarget.style.background = '#f0f0f0'; e.currentTarget.style.borderColor = '#ccc'; } }}
-                                        onMouseLeave={e => { if (!detectingLocation) { e.currentTarget.style.background = '#fafafa'; e.currentTarget.style.borderColor = '#e0e0e0'; } }}
-                                    >
-                                        {detectingLocation ? (
-                                            <>
-                                                <Loader2 size={16} className="co-spinner" />
-                                                Detecting Exact Address...
-                                            </>
-                                        ) : (
-                                            <>
-                                                <MapPin size={16} color="#d4a300" />
-                                                Auto Detect My Location
-                                            </>
-                                        )}
-                                    </button>
-
-                                    {/* Form Fields */}
-                                    <div className="co-form-field">
-                                        <label className="co-label">Full Name *</label>
-                                        <input value={addrForm.full_name} onChange={e => setAddrForm(p => ({ ...p, full_name: e.target.value }))} className="co-input" placeholder="Your full name" required />
-                                    </div>
-                                    <div className="co-form-field">
-                                        <label className="co-label">Phone Number *</label>
-                                        <input value={addrForm.phone} onChange={e => setAddrForm(p => ({ ...p, phone: e.target.value }))} className="co-input" placeholder="017XXXXXXXX" required />
-                                    </div>
-
-                                    {/* Email Address */}
-                                    <div className="co-form-field">
-                                        <label className="co-label">Email Address (Optional)</label>
-                                        <input
-                                            type="email"
-                                            value={guestEmail}
-                                            onChange={e => setGuestEmail(e.target.value)}
-                                            placeholder="you@example.com"
-                                            className="co-input"
-                                        />
-                                    </div>
-                                    <div className="co-form-grid">
-                                        <div>
-                                            <label className="co-label">District *</label>
-                                            <input value={addrForm.state || ''} onChange={e => setAddrForm(p => ({ ...p, state: e.target.value }))} className="co-input" placeholder="District" required />
-                                        </div>
-                                        <div>
-                                            <label className="co-label">City *</label>
-                                            <input value={addrForm.city} onChange={e => setAddrForm(p => ({ ...p, city: e.target.value }))} className="co-input" placeholder="City" required />
-                                        </div>
-                                    </div>
-                                    <div className="co-form-field">
-                                        <label className="co-label">Full Address *</label>
-                                        <input value={addrForm.address_line_1} onChange={e => setAddrForm(p => ({ ...p, address_line_1: e.target.value }))} className="co-input" placeholder="e.g. Village: X, Post: Y, House: Z" required />
-                                    </div>
-
-                                    {/* Save & Use Button for Logged-in Users */}
-                                    {user && (
-                                        <button
-                                            onClick={handleAddrSave}
-                                            disabled={addrSaving}
-                                            style={{
-                                                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px',
-                                                padding: '10px 18px', background: '#1a1a1a', color: '#f5c518',
-                                                border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: 700,
-                                                cursor: addrSaving ? 'not-allowed' : 'pointer', fontFamily: "'Inter', sans-serif",
-                                                marginTop: '4px', width: 'fit-content'
-                                            }}
-                                        >
-                                            {addrSaving ? (
-                                                <Loader2 size={14} className="co-spinner" />
-                                            ) : (
-                                                <Check size={14} />
-                                            )}
-                                            Save & Use
-                                        </button>
-                                    )}
+                                    <AddressForm
+                                        mode="checkout"
+                                        initialData={seedAddrData}
+                                        isEdit={Boolean(editingAddrId)}
+                                        isSaving={addrSaving}
+                                        onChange={handleAddressFieldChange}
+                                        onSubmit={handleCheckoutAddressSubmit}
+                                        serverError={error}
+                                    />
                                 </div>
                             )}
                         </div>
@@ -649,8 +866,8 @@ export default function CheckoutPage() {
 
                     {/* Interactive Order Items */}
                     <div className="co-checkout-items">
-                        {items.map((item) => {
-                        const key = item.size ? `${item.id}-${item.size}` : item.id;
+                        {checkoutItems.map((item) => {
+                        const key = getCartItemKey(item.id, item.size);
                         const discount = item.originalPrice ? Math.ceil(((item.originalPrice - item.price) / item.originalPrice) * 100) : 0;
                         return (
                             <motion.div
@@ -674,6 +891,9 @@ export default function CheckoutPage() {
                                         >
                                             {item.name}
                                         </ClampedText>
+                                        {item.size && (
+                                            <span style={{ fontSize: '12px', color: '#888' }}>Size: {item.size}</span>
+                                        )}
                                     </div>
 
                                     <div style={{
@@ -699,7 +919,23 @@ export default function CheckoutPage() {
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    if (item.quantity <= 1) {
+                                                    if (checkoutMode === 'buy_now') {
+                                                        if (item.quantity <= 1) {
+                                                            navigatingAway.current = true;
+                                                            allowLeaveRef.current = true;
+                                                            shouldGuardRef.current = false;
+                                                            clearCheckoutSession();
+                                                            router.push(returnHref);
+                                                        } else {
+                                                            const nextItems = checkoutItems.map((ci) =>
+                                                                getCartItemKey(ci.id, ci.size) === key
+                                                                    ? { ...ci, quantity: ci.quantity - 1 }
+                                                                    : ci
+                                                            );
+                                                            updateBuyNowSessionItems(nextItems, returnHref);
+                                                            setCheckoutSession((prev) => prev ? { ...prev, items: nextItems } : null);
+                                                        }
+                                                    } else if (item.quantity <= 1) {
                                                         removeFromCart(item.id, item.size);
                                                     } else {
                                                         updateQuantity(item.id, item.quantity - 1, item.size);
@@ -720,11 +956,27 @@ export default function CheckoutPage() {
                                             </span>
                                             <button
                                                 type="button"
-                                                onClick={() => updateQuantity(item.id, item.quantity + 1, item.size)}
-                                                disabled={item.quantity >= (item.stockQuantity || 999)}
+                                                onClick={() => {
+                                                    if (checkoutMode === 'buy_now') {
+                                                        const maxAllowed = Math.min(item.stockQuantity ?? 10, 10);
+                                                        const nextQty = Math.min(item.quantity + 1, maxAllowed);
+                                                        const nextItems = checkoutItems.map((ci) =>
+                                                            getCartItemKey(ci.id, ci.size) === key
+                                                                ? { ...ci, quantity: nextQty }
+                                                                : ci
+                                                        );
+                                                        updateBuyNowSessionItems(nextItems, returnHref);
+                                                        setCheckoutSession((prev) => prev ? { ...prev, items: nextItems } : null);
+                                                    } else {
+                                                        updateQuantity(item.id, item.quantity + 1, item.size);
+                                                    }
+                                                }}
+                                                disabled={item.quantity >= Math.min(item.stockQuantity ?? 10, 10)}
                                                 style={{
                                                     width: '28px', height: '28px', border: 'none', background: '#fafafa',
-                                                    cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                    cursor: item.quantity >= Math.min(item.stockQuantity ?? 10, 10) ? 'not-allowed' : 'pointer',
+                                                    opacity: item.quantity >= Math.min(item.stockQuantity ?? 10, 10) ? 0.45 : 1,
+                                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
                                                     transition: 'background 0.15s',
                                                 }}
                                                 onMouseEnter={(e) => e.currentTarget.style.background = '#f0f0f0'}
@@ -851,7 +1103,7 @@ export default function CheckoutPage() {
                                         ) : (
                                             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                                                 {availableCoupons.map((coupon) => {
-                                                    const isEligible = totalPrice >= coupon.minimum_order_value;
+                                                    const isEligible = checkoutSubtotal >= coupon.minimum_order_value;
                                                     const isSelected = promoCode === coupon.code;
                                                     return (
                                                         <div
@@ -890,7 +1142,9 @@ export default function CheckoutPage() {
                                                                 <span style={{ fontSize: '12px', fontWeight: 700, color: '#0d6b3d' }}>
                                                                     {coupon.discount_type === 'percentage'
                                                                         ? `${coupon.discount_value}% OFF`
-                                                                        : `৳${coupon.discount_value} OFF`
+                                                                        : coupon.discount_type === 'free_shipping'
+                                                                            ? 'FREE SHIPPING'
+                                                                            : `৳${coupon.discount_value} OFF`
                                                                     }
                                                                 </span>
                                                             </div>
@@ -901,7 +1155,7 @@ export default function CheckoutPage() {
                                                                 <span>Min. spend: ৳{coupon.minimum_order_value}</span>
                                                                 {!isEligible && (
                                                                     <span style={{ color: '#ef4444', fontWeight: 600 }}>
-                                                                        Needs ৳{(coupon.minimum_order_value - totalPrice).toLocaleString()} more
+                                                                        Needs ৳{(coupon.minimum_order_value - checkoutSubtotal).toLocaleString()} more
                                                                     </span>
                                                                 )}
                                                             </div>
@@ -917,8 +1171,8 @@ export default function CheckoutPage() {
 
                         <div className="co-summary-rows">
                             <div className="co-summary-row">
-                                <span className="co-summary-label">Subtotal</span>
-                                <span className="co-summary-val">৳{totalPrice.toLocaleString()}</span>
+                                <span className="co-summary-label">Subtotal ({checkoutItemCount} {checkoutItemCount === 1 ? 'item' : 'items'})</span>
+                                <span className="co-summary-val">৳{checkoutSubtotal.toLocaleString()}</span>
                             </div>
                             {promoCode && promoDiscount > 0 && (
                                 <div className="co-summary-row">
@@ -1062,6 +1316,15 @@ export default function CheckoutPage() {
                 </motion.div>
             </div>
 
+            {/* Unconfirmed Order Leave Confirmation Modal */}
+            <CheckoutLeaveModal
+                isOpen={showLeaveModal}
+                itemCount={checkoutItemCount}
+                grandTotal={grandTotal}
+                onStay={handleStayOnCheckout}
+                onConfirmLeave={handleConfirmLeaveCheckout}
+            />
+
             {/* Delete Confirm Modal */}
             {deleteConfirmId && (
                 <div className="co-modal-bg" onClick={() => setDeleteConfirmId(null)}>
@@ -1112,7 +1375,7 @@ export default function CheckoutPage() {
                 .co-back-link:hover { color: #000000ff; }
                 .co-title {
                     font-family: 'Outfit', sans-serif;
-                    font-size: 26px; font-weight: 800; color: #0000; margin: 0;
+                    font-size: 26px; font-weight: 800; color: #1a1a1a; margin: 0;
                 }
                 .co-subtitle { font-size: 12px; color: rgba(0, 0, 0, 0.45); margin-top: 3px; }
 
@@ -1441,7 +1704,6 @@ export default function CheckoutPage() {
                     .co-card { padding: 18px 16px; border-radius: 14px; }
                     .co-total-val { font-size: 20px; }
                     .co-trust { gap: 16px; }
-                    .co-checkout-items { display: none !important; }
                     .co-hide-mobile { display: none !important; }
                     .co-address-section, .co-summary-wrap, .co-checkout-items {
                         grid-column: auto;

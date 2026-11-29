@@ -62,14 +62,21 @@ export function mergeCartItems<T extends BaseCartItem>(dbItems: T[], guestItems:
         const existing = mergedMap.get(key);
 
         if (existing) {
-            const maxStock = guestItem.stockQuantity !== undefined ? guestItem.stockQuantity : 10;
+            const maxStock =
+                existing.stockQuantity !== undefined
+                    ? existing.stockQuantity
+                    : (guestItem.stockQuantity !== undefined ? guestItem.stockQuantity : 10);
             const combinedQty = existing.quantity + guestItem.quantity;
-            existing.quantity = Math.max(1, Math.min(combinedQty, Math.min(maxStock, 10)));
-            if (guestItem.price) {
+            existing.quantity =
+                maxStock <= 0 ? 1 : Math.max(1, Math.min(combinedQty, Math.min(maxStock, 10)));
+            if (!existing.price && guestItem.price) {
                 existing.price = guestItem.price;
             }
-            if (guestItem.originalPrice !== undefined) {
+            if (existing.originalPrice === undefined && guestItem.originalPrice !== undefined) {
                 existing.originalPrice = guestItem.originalPrice;
+            }
+            if (existing.stockQuantity === undefined && guestItem.stockQuantity !== undefined) {
+                existing.stockQuantity = guestItem.stockQuantity;
             }
         } else {
             mergedMap.set(key, { ...guestItem, size: normSize });

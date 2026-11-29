@@ -8,11 +8,27 @@ export interface HeroSlideData {
     subtitle: string | null;
     cta_text: string | null;
     cta_link: string | null;
-    image_url: string;
+    image_url: string | null;
     mobile_image_url: string | null;
+    video_url: string | null;
+    video_poster_url: string | null;
+    mobile_video_url: string | null;
     image_alt: string | null;
     background_color: string | null;
     text_color: string | null;
+}
+
+export interface PromoBannerData {
+    id: string;
+    position: number;
+    title: string;
+    image_url: string | null;
+    mobile_image_url: string | null;
+    video_url: string | null;
+    video_poster_url: string | null;
+    link_url: string | null;
+    alt_text: string;
+    is_active: boolean;
 }
 
 export interface ProductCard {
@@ -37,7 +53,7 @@ export interface ProductCard {
     primary_image_url: string | null;
     badges: { badge: string; label: string | null; color: string | null }[] | null;
     stock_quantity?: number;
-    sizes?: { id: string; label: string; ml: string | null; price: number; is_default: boolean; stockQuantity?: number }[] | null;
+    sizes?: { id: string; label: string; ml: string | null; price: number; is_default: boolean; stockQuantity?: number; imageIds?: string[]; primaryImageUrl?: string | null }[] | null;
     coupon_price?: number | null;
     coupon_code?: string | null;
 }
@@ -96,8 +112,26 @@ export interface ProductDetail {
     brand_slug: string | null;
     category_name: string | null;
     category_slug: string | null;
-    images: { url: string; alt: string | null }[] | null;
-    sizes: { id: string; label: string; ml: string | null; price: number; is_default: boolean; stockQuantity?: number }[] | null;
+    images: {
+        id?: string;
+        url: string;
+        alt: string | null;
+        altText?: string | null;
+        isPrimary?: boolean;
+        sortOrder?: number;
+        variantId?: string | null;
+        variant_id?: string | null;
+    }[] | null;
+    sizes: {
+        id: string;
+        label: string;
+        ml: string | null;
+        price: number;
+        is_default: boolean;
+        stockQuantity?: number;
+        imageIds?: string[];
+        primaryImageUrl?: string | null;
+    }[] | null;
     key_benefits: { icon: string; title: string; desc: string }[] | null;
     highlights: string[] | null;
     badges: { badge: string; label: string | null; color: string | null }[] | null;
@@ -134,6 +168,7 @@ export interface UserAddress {
     label: string;
     full_name: string;
     phone: string;
+    email?: string | null;
     address_line_1: string;
     address_line_2: string | null;
     city: string;
@@ -150,6 +185,7 @@ export interface AddressFormData {
     label: string;
     full_name: string;
     phone: string;
+    email?: string | null;
     address_line_1: string;
     address_line_2: string;
     city: string;
@@ -172,35 +208,89 @@ export interface OrderItem {
     total_price: number;
 }
 
+export interface OrderStatusHistoryItem {
+    status: string;
+    note: string | null;
+    created_at: string;
+}
+
 export interface UserOrder {
     id: string;
     order_number: string;
     status: string;
     payment_status: string;
+    payment_method?: string | null;
+    transaction_id?: string | null;
+    ssl_val_id?: string | null;
     subtotal: number;
     shipping_cost: number;
+    discount_amount?: number;
+    coupon_code?: string | null;
     tax: number;
     total: number;
     shipping_name: string;
+    shipping_phone?: string;
+    shipping_address_line_1?: string;
+    shipping_address_line_2?: string | null;
     shipping_city: string;
     shipping_state: string;
+    shipping_postal_code?: string | null;
+    shipping_country?: string | null;
+    tracking_number?: string | null;
+    tracking_url?: string | null;
+    estimated_delivery?: string | null;
+    delivered_at?: string | null;
+    cancelled_at?: string | null;
+    cancellation_reason?: string | null;
+    status_history?: OrderStatusHistoryItem[];
     created_at: string;
     order_items: OrderItem[];
+}
+
+export interface UserPayment {
+    id: string;
+    order_id: string;
+    order_number: string;
+    transaction_id: string;
+    val_id: string | null;
+    payment_method: string;
+    payment_status: string;
+    amount: number;
+    currency: string;
+    created_at: string;
+    updated_at: string;
 }
 
 export interface CouponData {
     id: string;
     code: string;
     description: string | null;
-    discount_type: 'percentage' | 'fixed_amount';
+    discount_type: 'percentage' | 'fixed_amount' | 'free_shipping';
     discount_value: number;
     minimum_order_value: number;
     max_discount_amount: number | null;
     is_active: boolean;
 }
 
+export interface SearchCatalogProduct {
+    id: string;
+    name: string;
+    image: string;
+    rating: number;
+    reviewCount: number;
+    price: number;
+    originalPrice: number;
+    discountPercent: number;
+    href: string;
+    category: string;
+    tags: string[];
+    inStock?: boolean;
+    stockQuantity?: number;
+}
+
 export interface VisibleChangeItem {
     id: string;
+    productId: string;
     slug: string;
     beforeImage: string;
     afterImage: string;
@@ -213,6 +303,8 @@ export interface VisibleChangeItem {
     price: number;
     originalPrice: number;
     discountPercent: number;
+    inStock?: boolean;
+    stockQuantity?: number;
 }
 
 export interface ProductFilters {

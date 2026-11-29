@@ -14,6 +14,8 @@ export interface SearchProduct {
     href: string;
     category: string;
     tags: string[];
+    inStock?: boolean;
+    stockQuantity?: number;
 }
 
 interface UseSearchResult {

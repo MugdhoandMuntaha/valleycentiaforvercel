@@ -126,7 +126,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: 'Permissions-Policy',
-            value: 'camera=(), microphone=(), geolocation=()',
+            value: 'camera=(), microphone=(), geolocation=(self)',
           },
           {
             key: 'Strict-Transport-Security',
@@ -159,6 +159,16 @@ const nextConfig: NextConfig = {
         {
           source: '/admin',
           destination: 'http://localhost:3001/admin',
+          permanent: false,
+        },
+        {
+          source: '/oms/:path*',
+          destination: 'http://localhost:3002/admin/:path*',
+          permanent: false,
+        },
+        {
+          source: '/oms',
+          destination: 'http://localhost:3002/admin',
           permanent: false,
         },
       );

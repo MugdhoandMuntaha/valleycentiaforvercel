@@ -7,6 +7,8 @@ export interface ProductSize {
     price: number;
     is_default: boolean;
     stockQuantity?: number;
+    imageIds?: string[];
+    primaryImageUrl?: string | null;
 }
 
 export interface SectionProduct {
@@ -14,6 +16,7 @@ export interface SectionProduct {
     slug: string;
     image: string;
     title: string;
+    subtitle?: string | null;
     description: string;
     price: number;
     originalPrice?: number;

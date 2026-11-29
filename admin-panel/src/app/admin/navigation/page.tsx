@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import {
     getAdminNavLinks, createNavLink, updateNavLink, deleteNavLink,
-    getBrandsAndCategories,
+    getBrandsAndCategories, getAdminNavigationEnabled, setAdminNavigationEnabled,
 } from '@/lib/db/adminQueries';
 import type { AdminNavLink, NavLinkFormData, CategoryOption } from '@/lib/db/adminQueries';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
@@ -25,6 +25,8 @@ export default function AdminNavigationPage() {
     const [links, setLinks] = useState<AdminNavLink[]>([]);
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useState('');
+    const [masterEnabled, setMasterEnabled] = useState(true);
+    const [togglingMaster, setTogglingMaster] = useState(false);
 
     const [modalOpen, setModalOpen] = useState(false);
     const [editId, setEditId] = useState<string | null>(null);
@@ -55,17 +57,48 @@ export default function AdminNavigationPage() {
 
     useEffect(() => {
         loadLinks();
-        getBrandsAndCategories().then(({ categories: cats }) => {
-            setCategories(cats);
-        });
+        getBrandsAndCategories()
+            .then(({ categories: cats }) => {
+                setCategories(cats);
+            })
+            .catch(err => console.error('Failed to load categories:', err));
+        getAdminNavigationEnabled()
+            .then((enabled) => {
+                setMasterEnabled(enabled);
+            })
+            .catch(err => console.error('Failed to load navigation status:', err));
     }, []);
+
+    async function handleToggleMaster() {
+        const next = !masterEnabled;
+        setTogglingMaster(true);
+        setMasterEnabled(next);
+        try {
+            const res = await setAdminNavigationEnabled(next);
+            if (res.error) {
+                alert('Failed to update navigation setting: ' + res.error);
+                setMasterEnabled(!next);
+            }
+        } catch (err: any) {
+            alert('Failed to update navigation setting: ' + (err?.message || 'Unknown error'));
+            setMasterEnabled(!next);
+        } finally {
+            setTogglingMaster(false);
+        }
+    }
 
     async function loadLinks() {
         setLoading(true);
-        const data = await getAdminNavLinks();
-        setLinks(data);
-        setExpandedParents(new Set(data.map(l => l.id)));
-        setLoading(false);
+        try {
+            const data = await getAdminNavLinks();
+            setLinks(data);
+            setExpandedParents(new Set(data.map(l => l.id)));
+        } catch (err: any) {
+            console.error('Failed to load nav links:', err);
+            alert('Failed to load navigation links: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setLoading(false);
+        }
     }
 
     const filtered = useMemo(() => {
@@ -167,10 +200,15 @@ export default function AdminNavigationPage() {
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteNavLink(deleteTarget.id);
-        if (error) { alert('Error deleting: ' + error); }
-        setDeleting(false);
-        setDeleteTarget(null);
+        try {
+            const { error } = await deleteNavLink(deleteTarget.id);
+            if (error) { alert('Error deleting: ' + error); }
+        } catch (err: any) {
+            alert('Error deleting: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
+        }
         await loadLinks();
     }
 
@@ -186,19 +224,24 @@ export default function AdminNavigationPage() {
             return prev.map(updateItem);
         });
 
-        const { error } = await updateNavLink(link.id, {
-            parent_id: link.parent_id,
-            label: link.label,
-            href: link.href,
-            highlight: link.highlight,
-            is_active: nextActive,
-            sort_order: link.sort_order,
-            linked_category_id: link.linked_category_id,
-        });
+        try {
+            const { error } = await updateNavLink(link.id, {
+                parent_id: link.parent_id,
+                label: link.label,
+                href: link.href,
+                highlight: link.highlight,
+                is_active: nextActive,
+                sort_order: link.sort_order,
+                linked_category_id: link.linked_category_id,
+            });
 
-        if (error) {
-            alert('Error updating status: ' + error);
-            await loadLinks(); // Revert on error
+            if (error) {
+                alert('Error updating status: ' + error);
+                await loadLinks(); // Revert on error
+            }
+        } catch (err) {
+            alert('Error updating status: ' + (err instanceof Error ? err.message : 'Unexpected error'));
+            await loadLinks();
         }
     }
 
@@ -225,16 +268,21 @@ export default function AdminNavigationPage() {
         };
         links.forEach(process);
 
-        // Run updates in parallel
-        const results = await Promise.all(allLinks.map(l => updateNavLink(l.id, l.data)));
-        const errors = results.filter(r => r.error);
-        
-        if (errors.length > 0) {
-            alert(`Updated with ${errors.length} errors.`);
-        }
+        try {
+            // Run updates in parallel
+            const results = await Promise.all(allLinks.map(l => updateNavLink(l.id, l.data)));
+            const errors = results.filter(r => r.error);
 
-        await loadLinks();
-        setSaving(false);
+            if (errors.length > 0) {
+                alert(`Updated with ${errors.length} errors.`);
+            }
+
+            await loadLinks();
+        } catch (err: any) {
+            alert('Failed to update navigation links: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setSaving(false);
+        }
     }
 
     function setField<K extends keyof NavLinkFormData>(key: K, value: NavLinkFormData[K]) {
@@ -250,7 +298,7 @@ export default function AdminNavigationPage() {
         });
     }
 
-    const parentOptions = links.map(l => ({ id: l.id, label: l.label }));
+    const parentOptions = links.filter(l => l.id !== editId).map(l => ({ id: l.id, label: l.label }));
 
     const inputStyle: React.CSSProperties = {
         width: '100%', padding: '9px 12px',
@@ -465,6 +513,71 @@ export default function AdminNavigationPage() {
                     }}>
                         <Plus size={16} /> Add Link
                     </button>
+                </div>
+            </div>
+
+            {/* Category Navigation Master Toggle */}
+            <div style={{
+                background: 'var(--color-bg-secondary)',
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-md)',
+                padding: '16px 20px',
+                marginBottom: 20,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 16,
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <div style={{
+                        width: 40, height: 40, borderRadius: 'var(--radius-sm)',
+                        background: masterEnabled ? 'rgba(34, 197, 94, 0.12)' : 'rgba(239, 68, 68, 0.12)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        color: masterEnabled ? 'var(--color-success, #22c55e)' : 'var(--color-error, #ef4444)',
+                    }}>
+                        <Navigation2 size={20} />
+                    </div>
+                    <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 15, fontWeight: 700 }}>Category Navigation</span>
+                            <span style={{
+                                fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 10,
+                                background: masterEnabled ? 'rgba(34, 197, 94, 0.15)' : 'rgba(239, 68, 68, 0.15)',
+                                color: masterEnabled ? 'var(--color-success, #22c55e)' : 'var(--color-error, #ef4444)',
+                            }}>
+                                {masterEnabled ? 'ACTIVE' : 'OFF'}
+                            </span>
+                        </div>
+                        <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--color-text-muted)' }}>
+                            When off, categories are hidden in the mobile menu and the header.
+                        </p>
+                    </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                        type="button"
+                        onClick={handleToggleMaster}
+                        disabled={togglingMaster}
+                        title={masterEnabled ? 'Turn category navigation off' : 'Turn category navigation on'}
+                        style={{
+                            width: 48, height: 26, borderRadius: 13, border: 'none',
+                            background: masterEnabled ? 'var(--color-success, #22c55e)' : 'var(--color-bg-tertiary, #2a2a2d)',
+                            cursor: togglingMaster ? 'not-allowed' : 'pointer',
+                            position: 'relative', transition: 'background 0.2s', padding: 0,
+                            opacity: togglingMaster ? 0.6 : 1,
+                        }}
+                    >
+                        <div style={{
+                            width: 20, height: 20, borderRadius: '50%', background: '#fff',
+                            position: 'absolute', top: 3,
+                            left: masterEnabled ? 25 : 3, transition: 'left 0.2s',
+                        }} />
+                    </button>
+                    <span style={{ fontSize: 13, fontWeight: 600, color: masterEnabled ? 'var(--color-text-primary)' : 'var(--color-text-muted)' }}>
+                        {masterEnabled ? 'Enabled' : 'Disabled'}
+                    </span>
                 </div>
             </div>
 
@@ -839,6 +952,7 @@ export default function AdminNavigationPage() {
                     </div>
                 </div>
             )}
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

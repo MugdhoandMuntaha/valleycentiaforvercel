@@ -3,6 +3,7 @@
 import { usePathname } from 'next/navigation';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
+import AIChatbot from '@/components/chat/AIChatbot';
 import { ToastProvider } from '@/lib/ToastContext';
 import { CartProvider } from '@/lib/CartContext';
 import { AuthProvider } from '@/lib/AuthContext';
@@ -30,6 +31,7 @@ export function LayoutShell({ children }: { children: React.ReactNode }) {
                         <Header />
                         <main style={{ minHeight: '100vh' }}>{children}</main>
                         <Footer />
+                        <AIChatbot />
                     </WishlistProvider>
                 </CartProvider>
             </ToastProvider>

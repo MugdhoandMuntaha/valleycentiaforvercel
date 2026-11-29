@@ -9,14 +9,25 @@ export async function getActiveCoupons(): Promise<CouponData[]> {
     const now = new Date();
     const coupons = await Coupon.find({
         isActive: true,
-        $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
-    }).sort('code').lean();
+        $or: [{ startsAt: null }, { startsAt: { $lte: now } }],
+        $and: [
+            { $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] },
+            {
+                $or: [
+                    { usageLimit: null },
+                    { $expr: { $lt: ['$usageCount', '$usageLimit'] } },
+                ],
+            },
+        ],
+    })
+        .sort('code')
+        .lean();
 
-    return coupons.map(c => ({
+    return coupons.map((c) => ({
         id: String(c._id),
         code: c.code,
         description: c.description,
-        discount_type: c.discountType as 'percentage' | 'fixed_amount',
+        discount_type: c.discountType as 'percentage' | 'fixed_amount' | 'free_shipping',
         discount_value: c.discountValue,
         minimum_order_value: c.minimumOrderValue,
         max_discount_amount: c.maxDiscountAmount,

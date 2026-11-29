@@ -8,6 +8,7 @@ const ProductImageSchema = new Schema(
         altText: { type: String, default: null },
         isPrimary: { type: Boolean, default: false },
         sortOrder: { type: Number, default: 0 },
+        variantId: { type: Schema.Types.ObjectId, default: null },
     },
     { _id: true }
 );
@@ -66,6 +67,7 @@ export interface IProductImage {
     altText: string | null;
     isPrimary: boolean;
     sortOrder: number;
+    variantId: mongoose.Types.ObjectId | null;
 }
 
 export interface IProductSize {
@@ -186,6 +188,7 @@ const ProductSchema = new Schema<IProduct>(
 
 // Indexes
 
+ProductSchema.index({ _id: 1, 'images.variantId': 1, 'images.sortOrder': 1 });
 ProductSchema.index({ brandId: 1 });
 ProductSchema.index({ categoryId: 1 });
 ProductSchema.index({ isActive: 1 });

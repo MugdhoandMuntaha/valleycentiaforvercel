@@ -26,10 +26,10 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Valleycentia — Premium Fashion & Accessories",
+  title: "Valleycentia — Authentic Beauty, Skincare & Hair Care",
   description:
-    "Discover curated collections of premium fashion, accessories, and lifestyle essentials. Free shipping on orders over $100.",
-  keywords: ["fashion", "accessories", "luxury", "online store", "premium", "valleycentia"],
+    "Discover curated collections of authentic skincare, hair care, and beauty essentials in Bangladesh. Free shipping on orders over ৳999.",
+  keywords: ["skincare", "hair care", "beauty", "authenticity", "bangladesh", "valleycentia"],
 };
 
 const organizationJsonLd = {
@@ -37,7 +37,7 @@ const organizationJsonLd = {
   "@type": "Organization",
   "name": "Valleycentia",
   "url": "https://valleycentia.com",
-  "logo": "https://valleycentia.com/logo.png",
+  "logo": "https://valleycentia.com/logo69.png",
   "description": "Premium authentic beauty, skincare, and hair care products in Bangladesh.",
   "sameAs": [
     "https://facebook.com/valleycentia",
@@ -71,14 +71,16 @@ export default async function RootLayout({
 
   if (maintenance?.enabled) {
     return (
-      <html lang="en" className={`${inter.variable} ${outfit.variable}`}>
-        <body style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0a0a0a', color: '#fff', fontFamily: 'sans-serif', padding: '24px', textAlign: 'center' }}>
-          <div style={{ maxWidth: '520px', padding: '40px', background: 'rgba(255,255,255,0.05)', borderRadius: '16px', border: '1px solid rgba(255,255,255,0.1)' }}>
-            <h1 style={{ fontSize: '26px', fontWeight: 700, marginBottom: '14px', letterSpacing: '-0.02em' }}>Under Scheduled Maintenance</h1>
-            <p style={{ color: '#a0a0a0', lineHeight: 1.6, fontSize: '15px' }}>{maintenance.message || 'We are currently performing scheduled maintenance. Please check back shortly!'}</p>
-          </div>
-        </body>
-      </html>
+      <ClerkProvider>
+        <html lang="en" className={`${inter.variable} ${outfit.variable}`}>
+          <body style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#0a0a0a', color: '#fff', fontFamily: 'sans-serif', padding: '24px', textAlign: 'center' }}>
+            <div style={{ maxWidth: '520px', padding: '40px', background: 'rgba(255,255,255,0.05)', borderRadius: '16px', border: '1px solid rgba(255,255,255,0.1)' }}>
+              <h1 style={{ fontSize: '26px', fontWeight: 700, marginBottom: '14px', letterSpacing: '-0.02em' }}>Under Scheduled Maintenance</h1>
+              <p style={{ color: '#a0a0a0', lineHeight: 1.6, fontSize: '15px' }}>{maintenance.message || 'We are currently performing scheduled maintenance. Please check back shortly!'}</p>
+            </div>
+          </body>
+        </html>
+      </ClerkProvider>
     );
   }
   return (
@@ -87,11 +89,11 @@ export default async function RootLayout({
         <body>
           <script
             type="application/ld+json"
-            dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
+            dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd).replace(/</g, '\\u003c') }}
           />
           <script
             type="application/ld+json"
-            dangerouslySetInnerHTML={{ __html: JSON.stringify(webSiteJsonLd) }}
+            dangerouslySetInnerHTML={{ __html: JSON.stringify(webSiteJsonLd).replace(/</g, '\\u003c') }}
           />
           <ScrollToTop />
           <LayoutShell>{children}</LayoutShell>
@@ -100,4 +102,3 @@ export default async function RootLayout({
     </ClerkProvider>
   );
 }
-

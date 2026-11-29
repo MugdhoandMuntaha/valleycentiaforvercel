@@ -6,8 +6,12 @@ import Brand from '@/lib/models/Brand';
 import Category from '@/lib/models/Category';
 import ProductCoupon from '@/lib/models/ProductCoupon';
 import { safeCache } from '@/lib/cache';
-import { toProductCard, attachCouponsToCards, mapProductsToCards } from './helpers';
-import type { ProductCard, ProductDetail, ProductFilters, AISearchParams } from './types';
+import { toProductCard, attachCouponsToCards, mapProductsToCards, getProductSubtitle, isCouponCurrentlyValid } from './helpers';
+import type { ProductCard, ProductDetail, ProductFilters, AISearchParams, SearchCatalogProduct } from './types';
+
+function escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 // ============================================================================
 // PRODUCT CARDS (shop page)
@@ -36,7 +40,7 @@ async function fetchProductCards(filters?: ProductFilters): Promise<ProductCard[
     }
 
     if (filters?.search) {
-        query.name = { $regex: filters.search, $options: 'i' };
+        query.name = { $regex: escapeRegex(filters.search), $options: 'i' };
     }
 
     if (filters?.minPrice !== undefined || filters?.maxPrice !== undefined) {
@@ -75,8 +79,9 @@ async function fetchProductCards(filters?: ProductFilters): Promise<ProductCard[
 
 const cachedDefaultProductCards = safeCache(
     () => fetchProductCards(),
-    ['product-cards-default'],
-    { tags: ['products'], revalidate: 3600 }
+    // v2: card sizes now carry primaryImageUrl; bumping the key ignores entries cached before that.
+    ['product-cards-default:v2'],
+    { tags: ['products', 'brands', 'coupons'], revalidate: 3600 }
 );
 
 export async function getProductCards(filters?: ProductFilters): Promise<ProductCard[]> {
@@ -93,7 +98,7 @@ export async function getProductCards(filters?: ProductFilters): Promise<Product
 async function fetchProductBySlug(slug: string): Promise<ProductDetail | null> {
     await connectToDatabase();
 
-    const product = await Product.findOne({ slug, isDeleted: { $ne: true } })
+    const product = await Product.findOne({ slug, isActive: true, isDeleted: { $ne: true } })
         .populate('brandId', 'name slug')
         .populate('categoryId', 'name slug')
         .lean();
@@ -107,25 +112,32 @@ async function fetchProductBySlug(slug: string): Promise<ProductDetail | null> {
     let coupon_price: number | null = null;
     let coupon_code: string | null = null;
 
+    const now = new Date();
     const productCoupons = await ProductCoupon.find({ productId: product._id })
-        .populate('couponId', 'code')
+        .populate('couponId', 'code isActive startsAt expiresAt usageLimit usageCount')
         .lean();
 
-    if (productCoupons.length > 0) {
-        const best = productCoupons.reduce((a, b) =>
-            (a.couponPrice || Infinity) < (b.couponPrice || Infinity) ? a : b
+    const validProductCoupons = productCoupons.filter((pc) =>
+        isCouponCurrentlyValid(pc.couponId as unknown as Record<string, unknown> | null, now)
+    );
+
+    if (validProductCoupons.length > 0) {
+        const best = validProductCoupons.reduce((a, b) =>
+            (a.couponPrice ?? Infinity) < (b.couponPrice ?? Infinity) ? a : b
         );
         coupon_price = best.couponPrice || null;
         const couponDoc = best.couponId as unknown as Record<string, unknown> | null;
         coupon_code = couponDoc ? (couponDoc.code as string) : null;
     }
 
+    const canonicalSubtitle = getProductSubtitle(product as unknown as Record<string, unknown>);
+
     return {
         id: String(product._id),
         slug: product.slug,
         name: product.name,
-        subtitle: product.subtitle,
-        short_description: product.shortDescription,
+        subtitle: canonicalSubtitle,
+        short_description: canonicalSubtitle,
         description: product.description,
         how_to_use: product.howToUse,
         ingredients: product.ingredients,
@@ -142,15 +154,45 @@ async function fetchProductBySlug(slug: string): Promise<ProductDetail | null> {
         brand_slug: brand ? (brand.slug as string) : null,
         category_name: category ? (category.name as string) : null,
         category_slug: category ? (category.slug as string) : null,
-        images: product.images?.map(i => ({ url: i.url, alt: i.altText || null })) || null,
-        sizes: product.sizes?.filter(s => s.isActive).map(s => ({
-            id: String(s._id),
-            label: s.label,
-            ml: s.mlValue || null,
-            price: s.price,
-            is_default: s.isDefault,
-            stockQuantity: s.stockQuantity !== undefined ? s.stockQuantity : 0,
-        })) || null,
+        images: (() => {
+            const raw = (product.images || []).map(i => ({
+                id: String(i._id),
+                url: i.url,
+                alt: i.altText || null,
+                altText: i.altText || null,
+                isPrimary: !!i.isPrimary,
+                sortOrder: i.sortOrder ?? 0,
+                variantId: i.variantId ? String(i.variantId) : null,
+                variant_id: i.variantId ? String(i.variantId) : null,
+            }));
+            if (raw.length === 0) return null;
+            return [...raw].sort((a, b) => {
+                if (!a.variantId && b.variantId) return -1;
+                if (a.variantId && !b.variantId) return 1;
+                if (a.variantId !== b.variantId) return String(a.variantId).localeCompare(String(b.variantId));
+                return (a.sortOrder || 0) - (b.sortOrder || 0);
+            });
+        })(),
+        sizes: (() => {
+            const activeSizes = (product.sizes || []).filter(s => s.isActive);
+            if (activeSizes.length === 0) return null;
+            const allImages = product.images || [];
+            return activeSizes.map(s => {
+                const sId = String(s._id);
+                const sImages = allImages.filter(img => img.variantId && String(img.variantId) === sId);
+                const primaryImg = sImages.find(img => img.isPrimary) || sImages[0];
+                return {
+                    id: sId,
+                    label: s.label && s.label.trim() ? s.label.trim() : (s.mlValue || 'Size'),
+                    ml: s.mlValue || null,
+                    price: s.price,
+                    is_default: s.isDefault,
+                    stockQuantity: s.stockQuantity !== undefined ? s.stockQuantity : 0,
+                    imageIds: sImages.map(img => String(img._id)),
+                    primaryImageUrl: primaryImg ? primaryImg.url : null,
+                };
+            });
+        })(),
         key_benefits: product.keyBenefits?.map(kb => ({
             icon: kb.iconName,
             title: kb.title,
@@ -170,7 +212,7 @@ async function fetchProductBySlug(slug: string): Promise<ProductDetail | null> {
 export async function getProductBySlug(slug: string): Promise<ProductDetail | null> {
     const cached = safeCache(
         () => fetchProductBySlug(slug),
-        ['product-by-slug', slug],
+        ['product-by-slug:v2', slug],
         { tags: ['products', 'product:' + slug], revalidate: 3600 }
     );
     return cached();
@@ -334,88 +376,61 @@ export async function aiSearchProducts(params: AISearchParams): Promise<ProductC
 }
 
 // ============================================================================
-// STOCK MANAGEMENT
+// LIGHTWEIGHT SEARCH INDEX (Header instant search)
 // ============================================================================
 
-export async function updateStockForOrder(orderItems: { productId: import('mongoose').Types.ObjectId | string; sizeLabel: string | null; quantity: number }[]): Promise<void> {
+async function fetchSearchCatalogIndex(): Promise<SearchCatalogProduct[]> {
     await connectToDatabase();
-    for (const item of orderItems) {
-        const productId = item.productId;
-        const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
-        const sizeLabel = item.sizeLabel;
 
-        if (sizeLabel) {
-            // Atomic update on variant stock with non-negative guard
-            const res = await Product.updateOne(
-                { _id: productId, "sizes.label": sizeLabel, "sizes.stockQuantity": { $gte: quantity } },
-                {
-                    $inc: {
-                        stockQuantity: -quantity,
-                        "sizes.$.stockQuantity": -quantity,
-                    }
-                }
-            );
+    const products = await Product.find({ isActive: true, isDeleted: { $ne: true } })
+        .select('name slug basePrice compareAtPrice discountPercent ratingAvg reviewCount images sizes categoryId tags concerns isFeatured inStock stockQuantity')
+        .populate('categoryId', 'name')
+        .sort({ isFeatured: -1, ratingAvg: -1 })
+        .lean();
 
-            // Fallback if size-level stock was not separately capped
-            if (res.matchedCount === 0) {
-                await Product.updateOne(
-                    { _id: productId, stockQuantity: { $gte: quantity } },
-                    {
-                        $inc: { stockQuantity: -quantity },
-                    }
-                );
-            }
-        } else {
-            // Atomic update on product stock with non-negative guard
-            await Product.updateOne(
-                { _id: productId, stockQuantity: { $gte: quantity } },
-                {
-                    $inc: { stockQuantity: -quantity },
-                }
-            );
-        }
+    return products.map((p) => {
+        const sizes = (p.sizes || []).filter((s) => s && s.isActive !== false);
+        const defaultSize = sizes.find((s) => s.isDefault) || sizes[0];
+        const basePrice = defaultSize ? Number(defaultSize.price) : Number(p.basePrice || 0);
+        const totalStock = sizes.length > 0
+            ? sizes.reduce((sum, s) => sum + Math.max(0, Number(s.stockQuantity) || 0), 0)
+            : Math.max(0, Number(p.stockQuantity) || 0);
+        const isInStock = Boolean(p.inStock) && totalStock > 0;
+        const discountPercent = Number(p.discountPercent) || 0;
+        const originalPrice = defaultSize
+            ? (discountPercent > 0 && discountPercent < 100
+                ? Math.ceil(basePrice / (1 - discountPercent / 100))
+                : 0)
+            : Math.ceil(Number(p.compareAtPrice) || 0);
+        const primaryImage = (p.images || []).find((i) => i.isPrimary) || (p.images || [])[0];
+        const category = p.categoryId as unknown as { name?: string } | null;
 
-        // Auto-update inStock status if depleted
-        await Product.updateOne(
-            { _id: productId, stockQuantity: { $lte: 0 } },
-            { $set: { inStock: false, stockQuantity: 0 } }
-        );
-    }
+        return {
+            id: String(p._id),
+            name: p.name,
+            image: primaryImage?.url || '/no-image.svg',
+            rating: Number(p.ratingAvg) || 0,
+            reviewCount: Number(p.reviewCount) || 0,
+            price: Math.ceil(basePrice),
+            originalPrice,
+            discountPercent,
+            href: `/product/${p.slug}`,
+            category: category?.name || '',
+            tags: [...(p.tags || []), ...(p.concerns || [])],
+            inStock: isInStock,
+            stockQuantity: totalStock,
+        };
+    });
 }
 
-/**
- * Atomically restore stock quantities when an order is cancelled or payment fails
- */
-export async function restoreStockForOrder(
-    orderItems: Array<{ productId: any; quantity: number; sizeLabel?: string | null }>
-): Promise<void> {
-    await connectToDatabase();
-    for (const item of orderItems) {
-        const productId = item.productId;
-        const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
-        const sizeLabel = item.sizeLabel;
+const cachedSearchCatalogIndex = safeCache(
+    () => fetchSearchCatalogIndex(),
+    ['search-catalog-index:v2'],
+    { tags: ['products'], revalidate: 3600 }
+);
 
-        if (sizeLabel) {
-            await Product.updateOne(
-                { _id: productId, "sizes.label": sizeLabel },
-                {
-                    $inc: {
-                        stockQuantity: quantity,
-                        "sizes.$.stockQuantity": quantity,
-                    },
-                    $set: { inStock: true }
-                }
-            );
-        } else {
-            await Product.updateOne(
-                { _id: productId },
-                {
-                    $inc: { stockQuantity: quantity },
-                    $set: { inStock: true }
-                }
-            );
-        }
-    }
+export async function getSearchCatalogIndex(): Promise<SearchCatalogProduct[]> {
+    return cachedSearchCatalogIndex();
 }
 
 // ============================================================================

@@ -51,9 +51,15 @@ export default function AdminCouponsPage() {
 
     async function loadCoupons() {
         setLoading(true);
-        const data = await getAdminCoupons();
-        setCoupons(data);
-        setLoading(false);
+        try {
+            const data = await getAdminCoupons();
+            setCoupons(data);
+        } catch (err: any) {
+            console.error('Failed to load coupons:', err);
+            alert('Error loading coupons: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setLoading(false);
+        }
     }
 
     /* Filtered list */
@@ -103,36 +109,57 @@ export default function AdminCouponsPage() {
     /* Save */
     async function handleSave() {
         if (!form.code.trim()) { setFormError('Code is required'); return; }
-        if (form.discount_value <= 0) { setFormError('Discount value must be greater than 0'); return; }
+        if (form.discount_type !== 'free_shipping' && form.discount_value <= 0) {
+            setFormError('Discount value must be greater than 0');
+            return;
+        }
+        if (form.discount_type === 'percentage' && form.discount_value > 100) {
+            setFormError('Percentage discount cannot exceed 100%');
+            return;
+        }
+        if ((form.minimum_order_value ?? 0) < 0) {
+            setFormError('Minimum order value cannot be negative');
+            return;
+        }
 
         setSaving(true);
         setFormError('');
 
-        if (editId) {
-            const { error } = await updateCoupon(editId, form);
-            if (error) { setFormError(error); setSaving(false); return; }
-        } else {
-            const { error } = await createCoupon(form);
-            if (error) { setFormError(error); setSaving(false); return; }
-        }
+        try {
+            if (editId) {
+                const { error } = await updateCoupon(editId, form);
+                if (error) { setFormError(error); return; }
+            } else {
+                const { error } = await createCoupon(form);
+                if (error) { setFormError(error); return; }
+            }
 
-        setSaving(false);
-        setModalOpen(false);
-        await loadCoupons();
+            setModalOpen(false);
+            await loadCoupons();
+        } catch (err: any) {
+            setFormError(err?.message || 'An error occurred while saving coupon');
+        } finally {
+            setSaving(false);
+        }
     }
 
     /* Delete */
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteCoupon(deleteTarget.id);
-        if (error) {
-            alert('Error deleting coupon: ' + error);
-        } else {
-            setCoupons(prev => prev.filter(c => c.id !== deleteTarget.id));
+        try {
+            const { error } = await deleteCoupon(deleteTarget.id);
+            if (error) {
+                alert('Error deleting coupon: ' + error);
+            } else {
+                setCoupons(prev => prev.filter(c => c.id !== deleteTarget.id));
+            }
+        } catch (err: any) {
+            alert('Error deleting coupon: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
         }
-        setDeleting(false);
-        setDeleteTarget(null);
     }
 
     /* Field updater */
@@ -320,20 +347,30 @@ export default function AdminCouponsPage() {
                                             <span style={{
                                                 display: 'inline-flex', alignItems: 'center', gap: 4,
                                                 fontSize: 12, padding: '3px 8px', borderRadius: 4,
-                                                background: coupon.discount_type === 'percentage' ? 'rgba(167,139,250,0.1)' : 'rgba(245,158,11,0.1)',
-                                                color: coupon.discount_type === 'percentage' ? '#a78bfa' : '#f59e0b',
+                                                background: coupon.discount_type === 'percentage'
+                                                    ? 'rgba(167,139,250,0.1)'
+                                                    : coupon.discount_type === 'free_shipping'
+                                                        ? 'rgba(34,197,94,0.1)'
+                                                        : 'rgba(245,158,11,0.1)',
+                                                color: coupon.discount_type === 'percentage'
+                                                    ? '#a78bfa'
+                                                    : coupon.discount_type === 'free_shipping'
+                                                        ? '#22c55e'
+                                                        : '#f59e0b',
                                                 fontWeight: 600,
                                             }}>
                                                 {coupon.discount_type === 'percentage' ? <Percent size={12} /> : <DollarSign size={12} />}
-                                                {coupon.discount_type === 'percentage' ? 'Percent' : 'Fixed'}
+                                                {coupon.discount_type === 'percentage' ? 'Percent' : coupon.discount_type === 'free_shipping' ? 'Free Shipping' : 'Fixed'}
                                             </span>
                                         </td>
 
                                         {/* Value */}
                                         <td style={{ padding: '12px 16px', fontWeight: 700, fontFamily: "'Outfit', sans-serif" }}>
-                                            {coupon.discount_type === 'percentage'
-                                                ? `${coupon.discount_value}%`
-                                                : `৳${coupon.discount_value}`
+                                            {coupon.discount_type === 'free_shipping'
+                                                ? 'Free Shipping'
+                                                : coupon.discount_type === 'percentage'
+                                                    ? `${coupon.discount_value}%`
+                                                    : `৳${coupon.discount_value}`
                                             }
                                         </td>
 
@@ -484,23 +521,34 @@ export default function AdminCouponsPage() {
                                     <label style={labelStyle}>Discount Type</label>
                                     <select
                                         value={form.discount_type}
-                                        onChange={e => setField('discount_type', e.target.value as 'percentage' | 'fixed_amount')}
+                                        onChange={e => {
+                                            const nextType = e.target.value as 'percentage' | 'fixed_amount' | 'free_shipping';
+                                            setField('discount_type', nextType);
+                                            if (nextType === 'free_shipping') {
+                                                setField('discount_value', 0);
+                                            }
+                                        }}
                                         style={inputStyle}
                                     >
                                         <option value="percentage">Percentage (%)</option>
                                         <option value="fixed_amount">Fixed Amount (৳)</option>
+                                        <option value="free_shipping">Free Shipping</option>
                                     </select>
                                 </div>
                                 <div>
                                     <label style={labelStyle}>
-                                        Discount Value {form.discount_type === 'percentage' ? '(%)' : '(৳)'} *
+                                        Discount Value {form.discount_type === 'percentage' ? '(%)' : form.discount_type === 'free_shipping' ? '(N/A)' : '(৳)'} {form.discount_type !== 'free_shipping' ? '*' : ''}
                                     </label>
                                     <input
                                         type="number"
-                                        value={form.discount_value || ''}
+                                        disabled={form.discount_type === 'free_shipping'}
+                                        value={form.discount_type === 'free_shipping' ? 0 : (form.discount_value || '')}
                                         onChange={e => setField('discount_value', Number(e.target.value))}
-                                        placeholder="20"
-                                        style={inputStyle}
+                                        placeholder={form.discount_type === 'free_shipping' ? '0' : '20'}
+                                        style={{
+                                            ...inputStyle,
+                                            ...(form.discount_type === 'free_shipping' ? { opacity: 0.6, cursor: 'not-allowed' } : {}),
+                                        }}
                                         min={0}
                                     />
                                 </div>

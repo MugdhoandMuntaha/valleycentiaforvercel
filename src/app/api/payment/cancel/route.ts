@@ -10,18 +10,22 @@ export async function POST(req: NextRequest) {
         if (tran_id) {
             await connectToDatabase();
             await Order.findOneAndUpdate(
-                { transactionId: tran_id },
+                { transactionId: tran_id, paymentStatus: 'pending', status: { $in: ['pending', 'on_hold'] } },
                 {
-                    status: 'cancelled',
-                    paymentStatus: 'failed',
-                    $push: { statusHistory: { status: 'cancelled', note: 'Payment cancelled by user' } }
+                    $set: {
+                        status: 'cancelled',
+                        paymentStatus: 'cancelled',
+                        cancelledAt: new Date(),
+                        idempotencyKey: null,
+                    },
+                    $push: { statusHistory: { status: 'cancelled', note: 'Payment cancelled by user' } },
                 }
             );
         }
 
-        return NextResponse.redirect(new URL('/checkout/cancel', req.url));
+        return NextResponse.redirect(new URL('/checkout/cancel', req.url), { status: 303 });
     } catch (err) {
         console.error('Payment cancel callback error:', err);
-        return NextResponse.redirect(new URL('/checkout/cancel', req.url));
+        return NextResponse.redirect(new URL('/checkout/cancel', req.url), { status: 303 });
     }
 }

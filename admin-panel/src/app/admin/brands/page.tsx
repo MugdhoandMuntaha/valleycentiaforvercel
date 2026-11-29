@@ -27,6 +27,7 @@ const emptyForm: BrandFormData = {
 export default function AdminBrandsPage() {
     const [brands, setBrands] = useState<AdminBrand[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
 
     /* ===== Modal state ===== */
@@ -58,9 +59,16 @@ export default function AdminBrandsPage() {
 
     async function loadBrands() {
         setLoading(true);
-        const data = await getAdminBrands();
-        setBrands(data);
-        setLoading(false);
+        setLoadError(null);
+        try {
+            const data = await getAdminBrands();
+            setBrands(data);
+        } catch (err: any) {
+            console.error('Failed to load brands:', err);
+            setLoadError(err?.message || 'Failed to load brands');
+        } finally {
+            setLoading(false);
+        }
     }
 
     /* ===== Filtered list ===== */
@@ -138,14 +146,19 @@ export default function AdminBrandsPage() {
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteBrand(deleteTarget.id);
-        if (error) {
-            alert('Error deleting brand: ' + error);
-        } else {
-            setBrands(prev => prev.filter(b => b.id !== deleteTarget.id));
+        try {
+            const { error } = await deleteBrand(deleteTarget.id);
+            if (error) {
+                alert('Error deleting brand: ' + error);
+            } else {
+                setBrands(prev => prev.filter(b => b.id !== deleteTarget.id));
+            }
+        } catch (err) {
+            alert('Error deleting brand: ' + (err instanceof Error ? err.message : 'Unexpected error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
         }
-        setDeleting(false);
-        setDeleteTarget(null);
     }
 
     /* ===== Form field updater ===== */
@@ -177,6 +190,26 @@ export default function AdminBrandsPage() {
 
     return (
         <div>
+            {loadError && (
+                <div style={{
+                    padding: '12px 16px', marginBottom: 16, borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: '#fca5a5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                    fontSize: 13,
+                }}>
+                    <span>{loadError}</span>
+                    <button
+                        type="button"
+                        onClick={() => void loadBrands()}
+                        style={{
+                            padding: '5px 12px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)',
+                            background: 'transparent', color: '#fecaca', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                        }}
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
             {/* Header */}
             <div style={{
                 display: 'flex', justifyContent: 'space-between', alignItems: 'center',
@@ -567,6 +600,7 @@ export default function AdminBrandsPage() {
                                                     alert(err.message || 'Upload failed');
                                                 } finally {
                                                     setUploadingLogo(false);
+                                                    e.target.value = '';
                                                 }
                                             }}
                                         />
@@ -592,7 +626,7 @@ export default function AdminBrandsPage() {
                                         <div style={{ position: 'relative', flexShrink: 0 }}>
                                             <input
                                                 type="color"
-                                                value={form.accent_color || '#c4a882'}
+                                                value={form.accent_color && /^#[0-9A-Fa-f]{6}$/.test(form.accent_color) ? form.accent_color : '#c4a882'}
                                                 onChange={e => setField('accent_color', e.target.value)}
                                                 title="Pick a background color"
                                                 style={{
@@ -634,7 +668,7 @@ export default function AdminBrandsPage() {
                                         <div style={{ position: 'relative', flexShrink: 0 }}>
                                             <input
                                                 type="color"
-                                                value={form.text_color || '#1a1512'}
+                                                value={form.text_color && /^#[0-9A-Fa-f]{6}$/.test(form.text_color) ? form.text_color : '#1a1512'}
                                                 onChange={e => setField('text_color', e.target.value)}
                                                 title="Pick a text color"
                                                 style={{
@@ -819,6 +853,7 @@ export default function AdminBrandsPage() {
                     </div>
                 </div>
             )}
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

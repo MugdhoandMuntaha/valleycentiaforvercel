@@ -49,7 +49,9 @@ export default function SalesAnalyticsPage() {
     const maxDistrictRevenue = Math.max(...districtSales.map(d => d.revenue), 1);
 
     // Calculate aggregated overall stats
-    const totalSalesVolume = statusReport.reduce((sum, s) => sum + s.revenue, 0);
+    const totalSalesVolume = statusReport
+        .filter(s => !s.status.toLowerCase().includes('cancelled'))
+        .reduce((sum, s) => sum + s.revenue, 0);
     const totalOrdersCount = statusReport.reduce((sum, s) => sum + s.count, 0);
     const confirmedData = statusReport.find(s => s.status.includes('Confirmed')) || { revenue: 0, count: 0 };
     const cancelledData = statusReport.find(s => s.status.includes('Cancelled')) || { revenue: 0, count: 0 };
@@ -167,7 +169,11 @@ export default function SalesAnalyticsPage() {
                             })}
 
                             {/* Histogram Bars */}
-                            {dailySales.map((item, idx) => {
+                            {dailySales.length === 0 ? (
+                                <text x="400" y="120" fill="var(--color-text-muted)" fontSize="13" textAnchor="middle">
+                                    No daily sales data available for this period
+                                </text>
+                            ) : dailySales.map((item, idx) => {
                                 const slotWidth = 720 / dailySales.length;
                                 const barWidth = Math.min(slotWidth * 0.7, 40);
                                 const x = 60 + idx * slotWidth + (slotWidth - barWidth) / 2;

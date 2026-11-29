@@ -24,42 +24,52 @@ const WishlistContext = createContext<WishlistContextType>({
 export function WishlistProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
     const { showToast } = useCart();
+    const userId = user?.id ?? null;
     const [wishlist, setWishlist] = useState<string[]>([]);
     const [loading, setLoading] = useState(false);
 
     // Load wishlist when user logs in
     useEffect(() => {
-        if (user?.id) {
-            setLoading(true);
-            getWishlist(user.id).then(ids => {
-                setWishlist(ids);
-                setLoading(false);
-            });
-        } else {
+        let active = true;
+        if (!userId) {
             setWishlist([]);
+            setLoading(false);
+            return;
         }
-    }, [user?.id]);
+        setLoading(true);
+        getWishlist(userId)
+            .then(ids => {
+                if (active) setWishlist(ids);
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (active) setLoading(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, [userId]);
 
     const isWishlisted = useCallback((productId: string) => {
         return wishlist.includes(productId);
     }, [wishlist]);
 
     const toggleWishlist = useCallback(async (productId: string) => {
-        if (!user?.id) {
+        if (!userId) {
             showToast('Please sign in to add to wishlist', 'info');
             return;
         }
 
         if (wishlist.includes(productId)) {
             setWishlist(prev => prev.filter(id => id !== productId));
-            await removeFromWishlist(user.id, productId);
+            await removeFromWishlist(userId, productId);
             showToast('Removed from wishlist', 'info');
         } else {
             setWishlist(prev => [...prev, productId]);
-            await addToWishlist(user.id, productId);
+            await addToWishlist(userId, productId);
             showToast('Added to wishlist ♥', 'success');
         }
-    }, [user?.id, wishlist, showToast]);
+    }, [userId, wishlist, showToast]);
 
     return (
         <WishlistContext.Provider value={{

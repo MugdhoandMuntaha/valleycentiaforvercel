@@ -29,6 +29,35 @@ function useSection(defaultOpen = true) {
     return { open, toggle: () => setOpen(o => !o) };
 }
 
+const sectionHeaderStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '16px 20px',
+    cursor: 'pointer',
+    userSelect: 'none',
+};
+
+function SectionHeader({
+    icon: Icon,
+    title,
+    section,
+}: {
+    icon: React.ComponentType<{ size: number; style?: React.CSSProperties }>;
+    title: string;
+    section: ReturnType<typeof useSection>;
+}) {
+    return (
+        <div style={sectionHeaderStyle} onClick={section.toggle}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Icon size={18} style={{ color: 'var(--color-accent)' }} />
+                <span style={{ fontSize: 15, fontWeight: 600, fontFamily: "'Outfit', sans-serif" }}>{title}</span>
+            </div>
+            {section.open ? <ChevronUp size={16} style={{ color: 'var(--color-text-muted)' }} /> : <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} />}
+        </div>
+    );
+}
+
 // ============================================================================
 // FORM COMPONENT
 // ============================================================================
@@ -114,11 +143,12 @@ export default function ProductForm({ productId }: Props) {
                 if (productId) {
                     const product = await getAdminProductById(productId);
                     if (product) {
+                        const canonicalSub = product.subtitle || product.short_description || '';
                         setForm({
                             name: product.name,
                             slug: product.slug,
-                            subtitle: product.subtitle || '',
-                            short_description: product.short_description || '',
+                            subtitle: canonicalSub,
+                            short_description: canonicalSub,
                             description: product.description || '',
                             how_to_use: product.how_to_use || '',
                             ingredients: product.ingredients || '',
@@ -140,12 +170,15 @@ export default function ProductForm({ productId }: Props) {
                             brand_id: product.brand_id,
                             category_id: product.category_id,
                             images: product.images.map(i => ({
+                                id: i.id,
                                 url: i.url,
                                 alt_text: i.alt_text || '',
                                 is_primary: i.is_primary,
                                 sort_order: i.sort_order,
+                                variant_id: i.variant_id || null,
                             })),
                             sizes: product.sizes.map(s => ({
+                                id: s.id,
                                 label: s.label,
                                 ml_value: s.ml_value || '',
                                 price: s.price,
@@ -221,6 +254,10 @@ export default function ProductForm({ productId }: Props) {
         }
         if (!form.slug.trim()) {
             alert('Product slug is required');
+            return;
+        }
+        if ((form.subtitle || '').trim().length > 100) {
+            alert('Subtitle / short description cannot exceed 100 characters');
             return;
         }
         if (form.base_price <= 0) {
@@ -317,15 +354,6 @@ export default function ProductForm({ productId }: Props) {
         marginBottom: 6,
     };
 
-    const sectionHeaderStyle: React.CSSProperties = {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '16px 20px',
-        cursor: 'pointer',
-        userSelect: 'none',
-    };
-
     const sectionBodyStyle: React.CSSProperties = {
         padding: '0 20px 20px',
     };
@@ -395,22 +423,6 @@ export default function ProductForm({ productId }: Props) {
         background: '#fff',
         transition: 'left var(--transition-fast)',
     });
-
-    // ========================================================================
-    // SECTION HEADER RENDERER
-    // ========================================================================
-
-    function SectionHeader({ icon: Icon, title, section }: { icon: React.ComponentType<{ size: number; style?: React.CSSProperties }>; title: string; section: ReturnType<typeof useSection> }) {
-        return (
-            <div style={sectionHeaderStyle} onClick={section.toggle}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Icon size={18} style={{ color: 'var(--color-accent)' }} />
-                    <span style={{ fontSize: 15, fontWeight: 600, fontFamily: "'Outfit', sans-serif" }}>{title}</span>
-                </div>
-                {section.open ? <ChevronUp size={16} style={{ color: 'var(--color-text-muted)' }} /> : <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} />}
-            </div>
-        );
-    }
 
     // ========================================================================
     // LOADING STATE
@@ -526,13 +538,34 @@ export default function ProductForm({ productId }: Props) {
                             </div>
                         </div>
                         <div style={{ marginBottom: 16 }}>
-                            <label style={labelStyle}>Subtitle</label>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                <label style={labelStyle}>Subtitle / short description</label>
+                                <span style={{
+                                    fontSize: 12,
+                                    color: (form.subtitle?.length || 0) > 100 ? 'var(--color-error)' : 'var(--color-text-muted)',
+                                    fontWeight: (form.subtitle?.length || 0) > 100 ? 600 : 400,
+                                }}>
+                                    {form.subtitle?.length || 0} / 100
+                                </span>
+                            </div>
                             <input
-                                style={inputStyle}
+                                style={{
+                                    ...inputStyle,
+                                    borderColor: (form.subtitle?.length || 0) > 100 ? 'var(--color-error)' : undefined,
+                                }}
+                                maxLength={100}
                                 value={form.subtitle}
-                                onChange={e => setForm(f => ({ ...f, subtitle: e.target.value }))}
-                                placeholder="e.g. 250 ml | For All Hair Types"
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setForm(f => ({ ...f, subtitle: val, short_description: val }));
+                                }}
+                                placeholder="One-liner for product cards and subtitle (e.g. 250 ml | For All Hair Types)"
                             />
+                            {(form.subtitle?.length || 0) > 100 && (
+                                <p style={{ fontSize: 12, color: 'var(--color-error)', margin: '4px 0 0 0' }}>
+                                    Subtitle / short description cannot exceed 100 characters.
+                                </p>
+                            )}
                         </div>
                         <div style={gridTwoCol}>
                             <div>
@@ -708,15 +741,6 @@ export default function ProductForm({ productId }: Props) {
                 <SectionHeader icon={FileText} title="Description" section={descSection} />
                 {descSection.open && (
                     <div style={sectionBodyStyle}>
-                        <div style={{ marginBottom: 16 }}>
-                            <label style={labelStyle}>Short Description</label>
-                            <input
-                                style={inputStyle}
-                                value={form.short_description}
-                                onChange={e => setForm(f => ({ ...f, short_description: e.target.value }))}
-                                placeholder="One-liner for product cards"
-                            />
-                        </div>
                         <div style={{ marginBottom: 16 }}>
                             <label style={labelStyle}>Full Description</label>
                             <textarea

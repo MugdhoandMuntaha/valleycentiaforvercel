@@ -14,6 +14,7 @@ import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 export default function AdminProductsPage() {
     const [products, setProducts] = useState<AdminProduct[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [deleteTarget, setDeleteTarget] = useState<AdminProduct | null>(null);
     const [deleting, setDeleting] = useState(false);
@@ -32,9 +33,16 @@ export default function AdminProductsPage() {
 
     async function loadProducts() {
         setLoading(true);
-        const data = await getAdminProducts();
-        setProducts(data);
-        setLoading(false);
+        setLoadError(null);
+        try {
+            const data = await getAdminProducts();
+            setProducts(data);
+        } catch (err: any) {
+            console.error('Failed to load products:', err);
+            setLoadError(err?.message || 'Failed to load products');
+        } finally {
+            setLoading(false);
+        }
     }
 
     const filtered = useMemo(() => {
@@ -49,7 +57,8 @@ export default function AdminProductsPage() {
     }, [products, search]);
 
     const totalPages = Math.ceil(filtered.length / perPage);
-    const paginated = filtered.slice((page - 1) * perPage, page * perPage);
+    const safePage = totalPages > 0 ? Math.min(page, totalPages) : 1;
+    const paginated = filtered.slice((safePage - 1) * perPage, safePage * perPage);
 
     const stats = useMemo(() => ({
         total: products.length,
@@ -60,14 +69,19 @@ export default function AdminProductsPage() {
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteProduct(deleteTarget.id);
-        if (error) {
-            alert('Error deleting product: ' + error);
-        } else {
-            setProducts(prev => prev.filter(p => p.id !== deleteTarget.id));
+        try {
+            const { error } = await deleteProduct(deleteTarget.id);
+            if (error) {
+                alert('Error deleting product: ' + error);
+            } else {
+                setProducts(prev => prev.filter(p => p.id !== deleteTarget.id));
+            }
+        } catch (err) {
+            alert('Error deleting product: ' + (err instanceof Error ? err.message : 'Unexpected error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
         }
-        setDeleting(false);
-        setDeleteTarget(null);
     }
 
     return (
@@ -139,6 +153,40 @@ export default function AdminProductsPage() {
                     </div>
                 ))}
             </div>
+
+            {loadError && (
+                <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    padding: '12px 16px',
+                    marginBottom: 16,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: 'var(--color-error)',
+                    fontSize: 14,
+                }}>
+                    <span>{loadError}</span>
+                    <button
+                        type="button"
+                        onClick={loadProducts}
+                        style={{
+                            padding: '6px 12px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid rgba(239, 68, 68, 0.4)',
+                            background: 'transparent',
+                            color: 'var(--color-error)',
+                            cursor: 'pointer',
+                            fontWeight: 600,
+                            fontSize: 13,
+                        }}
+                    >
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* Search */}
             <div style={{
@@ -334,25 +382,47 @@ export default function AdminProductsPage() {
 
                                         {/* Stock */}
                                         <td style={{ padding: '12px 16px', whiteSpace: 'nowrap' }}>
-                                            <span style={{
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                gap: 4,
-                                                padding: '3px 10px',
-                                                borderRadius: 'var(--radius-full)',
-                                                fontSize: 12,
-                                                fontWeight: 500,
-                                                background: product.in_stock && product.stock_quantity > 0
-                                                    ? 'rgba(34, 197, 94, 0.1)'
-                                                    : 'rgba(239, 68, 68, 0.1)',
-                                                color: product.in_stock && product.stock_quantity > 0
-                                                    ? 'var(--color-success)'
-                                                    : 'var(--color-error)',
-                                            }}>
-                                                {product.in_stock && product.stock_quantity > 0
-                                                    ? `${product.stock_quantity} in stock`
-                                                    : 'Out of stock'}
-                                            </span>
+                                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                                                <span style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 4,
+                                                    padding: '3px 10px',
+                                                    borderRadius: 'var(--radius-full)',
+                                                    fontSize: 12,
+                                                    fontWeight: 500,
+                                                    width: 'fit-content',
+                                                    background: product.in_stock && product.stock_quantity > 0
+                                                        ? 'rgba(34, 197, 94, 0.1)'
+                                                        : 'rgba(239, 68, 68, 0.1)',
+                                                    color: product.in_stock && product.stock_quantity > 0
+                                                        ? 'var(--color-success)'
+                                                        : 'var(--color-error)',
+                                                }}>
+                                                    {product.in_stock && product.stock_quantity > 0
+                                                        ? `${product.stock_quantity} total in stock`
+                                                        : 'Out of stock'}
+                                                </span>
+                                                {product.sizes && product.sizes.length > 0 && (
+                                                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3 }}>
+                                                        {product.sizes.map(sz => (
+                                                            <span
+                                                                key={sz.id}
+                                                                style={{
+                                                                    fontSize: 10,
+                                                                    color: sz.stock_quantity > 0 ? '#444' : '#ef4444',
+                                                                    background: sz.stock_quantity > 0 ? '#f0f0f0' : '#fee2e2',
+                                                                    padding: '1px 5px',
+                                                                    borderRadius: 4,
+                                                                    whiteSpace: 'nowrap',
+                                                                }}
+                                                            >
+                                                                {sz.label || sz.ml_value || 'Size'}: {sz.stock_quantity}
+                                                            </span>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
                                         </td>
 
                                         {/* Status */}
@@ -435,20 +505,20 @@ export default function AdminProductsPage() {
                         color: 'var(--color-text-muted)',
                     }}>
                         <span>
-                            Showing {(page - 1) * perPage + 1}–{Math.min(page * perPage, filtered.length)} of {filtered.length}
+                            Showing {(safePage - 1) * perPage + 1}–{Math.min(safePage * perPage, filtered.length)} of {filtered.length}
                         </span>
                         <div style={{ display: 'flex', gap: 8 }}>
                             <button
-                                onClick={() => setPage(p => Math.max(1, p - 1))}
-                                disabled={page === 1}
+                                onClick={() => setPage(Math.max(1, safePage - 1))}
+                                disabled={safePage <= 1}
                                 style={{
                                     padding: '6px 10px',
                                     borderRadius: 'var(--radius-sm)',
                                     border: '1px solid var(--color-border)',
                                     background: 'var(--color-bg-tertiary)',
-                                    color: page === 1 ? 'var(--color-text-muted)' : 'var(--color-text-primary)',
-                                    cursor: page === 1 ? 'not-allowed' : 'pointer',
-                                    opacity: page === 1 ? 0.5 : 1,
+                                    color: safePage <= 1 ? 'var(--color-text-muted)' : 'var(--color-text-primary)',
+                                    cursor: safePage <= 1 ? 'not-allowed' : 'pointer',
+                                    opacity: safePage <= 1 ? 0.5 : 1,
                                     display: 'flex',
                                     alignItems: 'center',
                                 }}
@@ -456,16 +526,16 @@ export default function AdminProductsPage() {
                                 <ChevronLeft size={14} />
                             </button>
                             <button
-                                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-                                disabled={page === totalPages}
+                                onClick={() => setPage(Math.min(totalPages, safePage + 1))}
+                                disabled={safePage >= totalPages}
                                 style={{
                                     padding: '6px 10px',
                                     borderRadius: 'var(--radius-sm)',
                                     border: '1px solid var(--color-border)',
                                     background: 'var(--color-bg-tertiary)',
-                                    color: page === totalPages ? 'var(--color-text-muted)' : 'var(--color-text-primary)',
-                                    cursor: page === totalPages ? 'not-allowed' : 'pointer',
-                                    opacity: page === totalPages ? 0.5 : 1,
+                                    color: safePage >= totalPages ? 'var(--color-text-muted)' : 'var(--color-text-primary)',
+                                    cursor: safePage >= totalPages ? 'not-allowed' : 'pointer',
+                                    opacity: safePage >= totalPages ? 0.5 : 1,
                                     display: 'flex',
                                     alignItems: 'center',
                                 }}

@@ -19,10 +19,11 @@ export async function GET(
         if (searchParams.get('export') === 'true') {
             const exp = await exportCustomerData(id, true);
             if (exp.error) return NextResponse.json({ error: exp.error }, { status: 400 });
+            const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
             return new NextResponse(exp.data, {
                 headers: {
                     'Content-Type': 'application/json',
-                    'Content-Disposition': `attachment; filename="guest_${id}_export.json"`,
+                    'Content-Disposition': `attachment; filename="guest_${safeId}_export.json"`,
                 },
             });
         }
@@ -38,7 +39,8 @@ export async function GET(
         if (msg.includes('403') || msg.includes('Forbidden')) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        return NextResponse.json({ error: msg }, { status: 500 });
+        console.error('[GET /api/admin/guests/[id]] Error:', err);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
     }
 }
 

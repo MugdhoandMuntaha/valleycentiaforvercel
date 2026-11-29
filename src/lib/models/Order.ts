@@ -50,6 +50,42 @@ export interface IStatusHistory {
     createdAt: Date;
 }
 
+export interface IOrderActivity {
+    _id?: mongoose.Types.ObjectId;
+    type: 'assigned' | 'unassigned' | 'note' | 'notification' | 'whatsapp_click';
+    by?: string | null;
+    note?: string | null;
+    at: Date;
+}
+
+export interface ICourierDetails {
+    provider: 'steadfast' | 'pathao' | 'redx' | 'carrybee' | null;
+    environment?: 'live' | 'sandbox' | 'mock' | null;
+    consignmentId: string | null;
+    status: string | null;
+    rawStatus?: string | null;
+    needsReview?: boolean;
+    bookedAt: Date | null;
+    lastSyncedAt: Date | null;
+    codAmount: number | null;
+    collectedAmount?: number | null;
+    courierCharge: number | null;
+}
+
+export interface IFollowUp {
+    scheduledAt: Date | null;
+    note?: string | null;
+    status: 'pending' | 'completed' | 'cancelled';
+    completedAt?: Date | null;
+    completedBy?: string | null;
+    resolution?: string | null;
+}
+
+export interface IAssignedTo {
+    userId: mongoose.Types.ObjectId | null;
+    name: string | null;
+}
+
 export interface IOrder extends Document {
     _id: mongoose.Types.ObjectId;
     orderNumber: string;
@@ -65,6 +101,7 @@ export interface IOrder extends Document {
     couponId: mongoose.Types.ObjectId | null;
     couponCode: string | null;
     currency: string;
+    checkoutMode?: 'cart' | 'selected' | 'buy_now';
     // Shipping address snapshot
     shippingName: string | null;
     shippingPhone: string | null;
@@ -85,6 +122,16 @@ export interface IOrder extends Document {
     billingCountry: string;
 
     notes: string | null;
+    internalNote?: string | null;
+    source: string;
+    assignedTo?: IAssignedTo | null;
+    handledCount?: number;
+    fraudScore?: number | null;
+    fraudMeta?: Record<string, unknown> | null;
+    courier?: ICourierDetails | null;
+    scheduledFor?: Date | null;
+    followUp?: IFollowUp | null;
+
     trackingNumber: string | null;
     trackingUrl: string | null;
     estimatedDelivery: Date | null;
@@ -94,12 +141,16 @@ export interface IOrder extends Document {
     transactionId: string | null;
     sslSessionKey: string | null;
     sslValId: string | null;
+    gatewayUrl?: string | null;
     idempotencyKey?: string | null;
+    stockDeducted?: boolean;
+    stockRestored?: boolean;
     isDeleted?: boolean;
     deletedAt?: Date | null;
 
     orderItems: IOrderItem[];
     statusHistory: IStatusHistory[];
+    activity?: IOrderActivity[];
 
     createdAt: Date;
     updatedAt: Date;
@@ -111,12 +162,33 @@ const OrderSchema = new Schema<IOrder>(
         userId: { type: String, required: false, default: null },
         status: {
             type: String,
-            enum: ['pending', 'confirmed', 'processing', 'shipped', 'in_transit', 'delivered', 'cancelled', 'refunded', 'return_requested', 'returned'],
+            enum: [
+                'pending',
+                'confirmed',
+                'processing',
+                'shipped',
+                'in_transit',
+                'delivered',
+                'cancelled',
+                'refunded',
+                'return_requested',
+                'returned',
+                'failed',
+                // Additive statuses for Phase 1
+                'incomplete',
+                'on_hold',
+                'scheduled',
+                'courier_hold',
+                'partial_delivered',
+                'returning',
+                'return_received',
+                'return_missing',
+            ],
             default: 'pending',
         },
         paymentStatus: {
             type: String,
-            enum: ['pending', 'authorized', 'captured', 'failed', 'refunded', 'partially_refunded'],
+            enum: ['pending', 'authorized', 'captured', 'failed', 'cancelled', 'refunded', 'partially_refunded'],
             default: 'pending',
         },
         paymentMethod: {
@@ -132,6 +204,11 @@ const OrderSchema = new Schema<IOrder>(
         couponId: { type: Schema.Types.ObjectId, ref: 'Coupon', default: null },
         couponCode: { type: String, default: null },
         currency: { type: String, default: 'BDT' },
+        checkoutMode: {
+            type: String,
+            enum: ['cart', 'selected', 'buy_now'],
+            default: 'cart',
+        },
 
         shippingName: { type: String, default: null },
         shippingPhone: { type: String, default: null },
@@ -152,6 +229,50 @@ const OrderSchema = new Schema<IOrder>(
         billingCountry: { type: String, default: 'Bangladesh' },
 
         notes: { type: String, default: null },
+        internalNote: { type: String, default: null },
+        source: { type: String, default: 'direct' },
+        assignedTo: {
+            userId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+            name: { type: String, default: null },
+        },
+        handledCount: { type: Number, default: 0 },
+        fraudScore: { type: Number, default: null, min: 0, max: 100 },
+        fraudMeta: { type: Schema.Types.Mixed, default: null },
+        courier: {
+            provider: {
+                type: String,
+                enum: ['steadfast', 'pathao', 'redx', 'carrybee', null],
+                default: null,
+            },
+            environment: {
+                type: String,
+                enum: ['live', 'sandbox', 'mock', null],
+                default: null,
+            },
+            consignmentId: { type: String, default: null, index: true },
+            status: { type: String, default: null },
+            rawStatus: { type: String, default: null },
+            needsReview: { type: Boolean, default: false },
+            bookedAt: { type: Date, default: null },
+            lastSyncedAt: { type: Date, default: null },
+            codAmount: { type: Number, default: null },
+            collectedAmount: { type: Number, default: null },
+            courierCharge: { type: Number, default: null },
+        },
+        scheduledFor: { type: Date, default: null },
+        followUp: {
+            scheduledAt: { type: Date, default: null },
+            note: { type: String, default: null },
+            status: {
+                type: String,
+                enum: ['pending', 'completed', 'cancelled'],
+                default: 'pending',
+            },
+            completedAt: { type: Date, default: null },
+            completedBy: { type: String, default: null },
+            resolution: { type: String, default: null },
+        },
+
         trackingNumber: { type: String, default: null },
         trackingUrl: { type: String, default: null },
         estimatedDelivery: { type: Date, default: null },
@@ -161,20 +282,44 @@ const OrderSchema = new Schema<IOrder>(
         transactionId: { type: String, default: null },
         sslSessionKey: { type: String, default: null },
         sslValId: { type: String, default: null },
+        gatewayUrl: { type: String, default: null },
         idempotencyKey: { type: String, default: null, sparse: true, index: true },
+        stockDeducted: { type: Boolean, default: false },
+        stockRestored: { type: Boolean, default: false },
         isDeleted: { type: Boolean, default: false, index: true },
         deletedAt: { type: Date, default: null },
 
         orderItems: [OrderItemSchema],
         statusHistory: [StatusHistorySchema],
+        activity: [
+            {
+                type: {
+                    type: String,
+                    enum: ['assigned', 'unassigned', 'note', 'notification', 'whatsapp_click'],
+                    required: true,
+                },
+                by: { type: String, default: null },
+                note: { type: String, default: null },
+                at: { type: Date, default: Date.now },
+            },
+        ],
     },
     { timestamps: true }
 );
 
+// Compound & Query Optimization Indexes
+OrderSchema.index({ status: 1, createdAt: -1 });
+OrderSchema.index({ isDeleted: 1, status: 1, createdAt: -1 });
+OrderSchema.index({ shippingPhone: 1 });
+OrderSchema.index({ 'customer.phone': 1 });
+OrderSchema.index({ source: 1 });
+OrderSchema.index({ 'courier.provider': 1, 'courier.status': 1 });
+OrderSchema.index({ 'assignedTo.userId': 1 });
+OrderSchema.index({ 'assignedTo.userId': 1, status: 1 });
+OrderSchema.index({ 'followUp.status': 1, 'followUp.scheduledAt': 1 });
+OrderSchema.index({ 'followUp.scheduledAt': 1 });
 OrderSchema.index({ userId: 1 });
 OrderSchema.index({ userId: 1, createdAt: -1 });
-OrderSchema.index({ status: 1 });
-OrderSchema.index({ isDeleted: 1, status: 1 });
 OrderSchema.index({ createdAt: -1 });
 OrderSchema.index({ transactionId: 1 });
 

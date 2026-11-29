@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
     Minus,
@@ -17,7 +18,8 @@ import {
     X,
     Check,
 } from 'lucide-react';
-import { useCart } from '@/lib/CartContext';
+import { useCart, getCartItemKey } from '@/lib/CartContext';
+import { saveSelectedCartSession, clearCheckoutSession } from '@/lib/checkoutSession';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 import { CartPageSkeleton } from '@/components/Skeletons';
 import { getProductCards, getSiteSetting, getActiveCoupons, type ProductCard as ProductCardType, type Coupon } from '@/lib/db/queries';
@@ -31,12 +33,15 @@ function toSectionProduct(p: ProductCardType): SectionProduct {
     const badgeText = primaryBadge ? (primaryBadge.label || primaryBadge.badge).replace(/_/g, ' ').toUpperCase() : undefined;
     const formatReviewCount = (count: number) => count >= 1000 ? `${(count / 1000).toFixed(1)}K` : String(count);
 
+    const subtitle = (p.subtitle || p.short_description || '') as string;
+
     return {
         id: p.id,
         slug: p.slug,
         image: p.primary_image_url || '/no-image.svg',
         title: p.name,
-        description: p.short_description || '',
+        subtitle,
+        description: subtitle,
         price: Math.ceil(Number(p.base_price)),
         originalPrice: p.compare_at_price ? Math.ceil(Number(p.compare_at_price)) : undefined,
         discountPercent: p.discount_percent ? Number(p.discount_percent) : undefined,
@@ -53,15 +58,18 @@ function toSectionProduct(p: ProductCardType): SectionProduct {
 }
 
 export default function CartPage() {
+    const router = useRouter();
     const { items, updateQuantity, removeFromCart, clearCart, totalItems, totalPrice, addToCart, isHydrated } = useCart();
     const [recommended, setRecommended] = useState<ProductCardType[]>([]);
     const [showStickyBtn, setShowStickyBtn] = useState(false);
-    const checkoutBtnRef = useRef<HTMLAnchorElement>(null);
-    const [freeShippingThreshold, setFreeShippingThreshold] = useState(499);
+    const checkoutBtnRef = useRef<HTMLButtonElement>(null);
+    const [freeShippingThreshold, setFreeShippingThreshold] = useState(999);
     const [coupons, setCoupons] = useState<Coupon[]>([]);
     const [selectedCoupon, setSelectedCoupon] = useState<Coupon | null>(null);
     const [couponDropdownOpen, setCouponDropdownOpen] = useState(false);
     const [shippingFeeMin, setShippingFeeMin] = useState<number | null>(null);
+    const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+    const knownKeysRef = useRef<Set<string>>(new Set());
 
     // Delete Confirmation State
     const [confirmDeleteState, setConfirmDeleteState] = useState<{ isOpen: boolean; itemId: string; itemSize?: string; itemName: string } | null>(null);
@@ -110,6 +118,17 @@ export default function CartPage() {
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
+        const currentKeys = items.map(i => getCartItemKey(i.id, i.size));
+        const currentSet = new Set(currentKeys);
+        setSelectedKeys(prev => {
+            const kept = prev.filter(k => currentSet.has(k));
+            const newlyAdded = currentKeys.filter(k => !knownKeysRef.current.has(k));
+            knownKeysRef.current = currentSet;
+            return Array.from(new Set([...kept, ...newlyAdded]));
+        });
+    }, [items]);
+
+    useEffect(() => {
         const observer = new IntersectionObserver(
             ([entry]) => {
                 setShowStickyBtn(!entry.isIntersecting);
@@ -127,26 +146,78 @@ export default function CartPage() {
         };
     }, [items]);
 
-    // Calculate coupon discount
-    const couponDiscount = selectedCoupon ? (() => {
-        if (totalPrice < selectedCoupon.minimum_order_value) return 0;
-        if (selectedCoupon.discount_type === 'percentage') {
-            let disc = Math.ceil(totalPrice * selectedCoupon.discount_value / 100);
-            if (selectedCoupon.max_discount_amount) disc = Math.min(disc, selectedCoupon.max_discount_amount);
-            return disc;
-        }
-        return selectedCoupon.discount_value;
-    })() : 0;
+    const selectedKeySet = new Set(selectedKeys);
+    const selectedCartItems = items.filter(i => selectedKeySet.has(getCartItemKey(i.id, i.size)));
+    const selectedTotalItems = selectedCartItems.reduce((sum, i) => sum + i.quantity, 0);
+    const selectedSubtotal = selectedCartItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
 
-    const savings = items.reduce((sum, item) => {
+    const calculateCouponDiscount = (subtotal: number, coupon: Coupon | null) => {
+        if (!coupon || subtotal < coupon.minimum_order_value) return 0;
+        if (coupon.discount_type === 'free_shipping') return 0;
+        if (coupon.discount_type === 'percentage') {
+            let disc = Math.round((subtotal * coupon.discount_value) / 100);
+            if (coupon.max_discount_amount) disc = Math.min(disc, coupon.max_discount_amount);
+            return Math.min(disc, subtotal);
+        }
+        return Math.min(coupon.discount_value, subtotal);
+    };
+
+    const isCouponEligible = Boolean(selectedCoupon && selectedSubtotal >= selectedCoupon.minimum_order_value);
+    const isFreeShippingCoupon = Boolean(isCouponEligible && selectedCoupon?.discount_type === 'free_shipping');
+    const couponDiscount = calculateCouponDiscount(selectedSubtotal, selectedCoupon);
+
+    const savings = selectedCartItems.reduce((sum, item) => {
         if (item.originalPrice && item.originalPrice > item.price) {
             return sum + (item.originalPrice - item.price) * item.quantity;
         }
         return sum;
     }, 0);
 
-    const shippingFree = totalPrice >= freeShippingThreshold;
-    const amountToFreeShipping = Math.ceil(Math.max(0, freeShippingThreshold - totalPrice));
+    const shippingFree = selectedSubtotal >= freeShippingThreshold || isFreeShippingCoupon;
+    const amountToFreeShipping = Math.ceil(Math.max(0, freeShippingThreshold - selectedSubtotal));
+
+    const toggleSelectItem = (key: string) => {
+        setSelectedKeys(prev =>
+            prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+        );
+    };
+
+    const toggleSelectAll = () => {
+        if (selectedKeys.length === items.length) {
+            setSelectedKeys([]);
+        } else {
+            setSelectedKeys(items.map(i => getCartItemKey(i.id, i.size)));
+        }
+    };
+
+    const proceedWithItems = (targetItems: typeof items) => {
+        if (targetItems.length === 0) return;
+        const targetSubtotal = targetItems.reduce((sum, i) => sum + i.price * i.quantity, 0);
+        const targetEligible = Boolean(selectedCoupon && targetSubtotal >= selectedCoupon.minimum_order_value);
+        const targetFreeShipping = Boolean(targetEligible && selectedCoupon?.discount_type === 'free_shipping');
+        const targetDiscount = calculateCouponDiscount(targetSubtotal, selectedCoupon);
+        try {
+            if (selectedCoupon && targetEligible && (targetDiscount > 0 || targetFreeShipping)) {
+                sessionStorage.setItem('checkout_coupon', JSON.stringify({
+                    code: selectedCoupon.code,
+                    discount: targetDiscount,
+                    freeShipping: targetFreeShipping,
+                }));
+            } else {
+                sessionStorage.removeItem('checkout_coupon');
+            }
+        } catch {
+            // ignore storage errors
+        }
+
+        if (targetItems.length < items.length) {
+            saveSelectedCartSession(targetItems, '/cart');
+            router.push('/checkout?mode=selected');
+        } else {
+            clearCheckoutSession();
+            router.push('/checkout');
+        }
+    };
 
     // Prevent rendering before hydration to avoid flashing the empty state
     if (!isHydrated) {
@@ -266,7 +337,7 @@ export default function CartPage() {
                                 marginTop: '6px', overflow: 'hidden',
                             }}>
                                 <div style={{
-                                    width: `${Math.min((totalPrice / freeShippingThreshold) * 100, 100)}%`,
+                                    width: `${Math.min((selectedSubtotal / freeShippingThreshold) * 100, 100)}%`,
                                     height: '100%', background: '#f59e0b', borderRadius: '2px',
                                     transition: 'width 0.4s ease',
                                 }} />
@@ -297,10 +368,46 @@ export default function CartPage() {
                 }}>
                     {/* Left — Cart Items */}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                        {items.length > 1 && (
+                            <div style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                background: '#ffffff',
+                                borderRadius: '12px',
+                                padding: '12px 20px',
+                                border: '1px solid #f0f0f0',
+                            }}>
+                                <label style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '10px',
+                                    cursor: 'pointer',
+                                    fontSize: '13px',
+                                    fontWeight: 600,
+                                    color: '#1a1a1a',
+                                    userSelect: 'none',
+                                }}>
+                                    <input
+                                        type="checkbox"
+                                        checked={selectedKeys.length === items.length}
+                                        onChange={toggleSelectAll}
+                                        style={{ width: '17px', height: '17px', accentColor: '#1a1a1a', cursor: 'pointer' }}
+                                    />
+                                    <span>Select All ({selectedCartItems.length} of {items.length} selected)</span>
+                                </label>
+                                <span style={{ fontSize: '12px', color: '#888' }}>
+                                    Choose items to checkout
+                                </span>
+                            </div>
+                        )}
                         <AnimatePresence>
-                            {items.map((item) => (
+                            {items.map((item) => {
+                                const itemKey = getCartItemKey(item.id, item.size);
+                                const isItemSelected = selectedKeySet.has(itemKey);
+                                return (
                                 <motion.div
-                                    key={`${item.id}-${item.size || ''}`}
+                                    key={itemKey}
                                     layout
                                     initial={{ opacity: 0, x: -20 }}
                                     animate={{ opacity: 1, x: 0 }}
@@ -309,13 +416,30 @@ export default function CartPage() {
                                     className="cart-item-card"
                                     style={{
                                         background: '#ffffff', borderRadius: '16px', padding: '20px',
-                                        display: 'flex', gap: '20px', border: '1px solid #f0f0f0',
-                                        transition: 'box-shadow 0.2s',
+                                        display: 'flex', gap: '16px', border: isItemSelected ? '1px solid #f0f0f0' : '1px solid #f5f5f5',
+                                        opacity: items.length > 1 && !isItemSelected ? 0.72 : 1,
+                                        transition: 'box-shadow 0.2s, opacity 0.2s',
                                         alignItems: 'stretch',
                                     }}
                                     onMouseEnter={(e) => (e.currentTarget as HTMLDivElement).style.boxShadow = '0 4px 16px rgba(0,0,0,0.05)'}
                                     onMouseLeave={(e) => (e.currentTarget as HTMLDivElement).style.boxShadow = 'none'}
                                 >
+                                    {items.length > 1 && (
+                                        <input
+                                            type="checkbox"
+                                            checked={isItemSelected}
+                                            onChange={() => toggleSelectItem(itemKey)}
+                                            aria-label={`Select ${item.name}`}
+                                            style={{
+                                                width: '18px',
+                                                height: '18px',
+                                                accentColor: '#1a1a1a',
+                                                cursor: 'pointer',
+                                                alignSelf: 'center',
+                                                flexShrink: 0,
+                                            }}
+                                        />
+                                    )}
                                     {/* Image */}
                                     <Link href={`/product/${item.slug}`} className="cart-item-image" style={{
                                         position: 'relative', width: '120px', height: '120px',
@@ -410,23 +534,52 @@ export default function CartPage() {
                                                 }}>
                                                     {item.quantity}
                                                 </span>
-                                                <button
-                                                    onClick={() => updateQuantity(item.id, item.quantity + 1, item.size)}
-                                                    style={{
-                                                        width: '28px', height: '28px', border: 'none', background: '#fafafa',
-                                                        cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                                        transition: 'background 0.15s',
-                                                    }}
-                                                    onMouseEnter={(e) => e.currentTarget.style.background = '#f0f0f0'}
-                                                    onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
-                                                >
-                                                    <Plus size={12} color="#555" />
-                                                </button>
+                                                {(() => {
+                                                    const maxQty = Math.min(item.stockQuantity ?? 10, 10);
+                                                    const atMax = item.quantity >= maxQty;
+                                                    return (
+                                                        <button
+                                                            disabled={atMax}
+                                                            onClick={() => { if (!atMax) updateQuantity(item.id, item.quantity + 1, item.size); }}
+                                                            style={{
+                                                                width: '28px', height: '28px', border: 'none', background: '#fafafa',
+                                                                cursor: atMax ? 'not-allowed' : 'pointer', opacity: atMax ? 0.4 : 1,
+                                                                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                                                                transition: 'background 0.15s',
+                                                            }}
+                                                            onMouseEnter={(e) => { if (!atMax) e.currentTarget.style.background = '#f0f0f0'; }}
+                                                            onMouseLeave={(e) => e.currentTarget.style.background = '#fafafa'}
+                                                        >
+                                                            <Plus size={12} color="#555" />
+                                                        </button>
+                                                    );
+                                                })()}
                                             </div>
+                                            {items.length > 1 && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => proceedWithItems([item])}
+                                                    style={{
+                                                        marginTop: '8px',
+                                                        background: 'none',
+                                                        border: 'none',
+                                                        padding: 0,
+                                                        fontSize: '12px',
+                                                        fontWeight: 700,
+                                                        color: '#1a1a1a',
+                                                        textDecoration: 'underline',
+                                                        cursor: 'pointer',
+                                                        fontFamily: "'Inter', sans-serif",
+                                                    }}
+                                                >
+                                                    Checkout Only
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 </motion.div>
-                            ))}
+                                );
+                            })}
                         </AnimatePresence>
 
                         {/* Continue Shopping Link */}
@@ -485,16 +638,18 @@ export default function CartPage() {
                                         </button>
                                     </div>
                                     <div style={{ fontSize: '12px', color: '#2e7d32', marginTop: '4px', fontWeight: 500 }}>
-                                        {selectedCoupon.discount_type === 'percentage'
-                                            ? `${selectedCoupon.discount_value}% off`
-                                            : `৳${selectedCoupon.discount_value} off`
+                                        {selectedCoupon.discount_type === 'free_shipping'
+                                            ? 'Free Shipping'
+                                            : selectedCoupon.discount_type === 'percentage'
+                                                ? `${selectedCoupon.discount_value}% off`
+                                                : `৳${selectedCoupon.discount_value} off`
                                         }
                                         {selectedCoupon.minimum_order_value > 0 && ` on orders above ৳${selectedCoupon.minimum_order_value}`}
                                         {couponDiscount > 0 && ` — You save ৳${couponDiscount}`}
                                     </div>
-                                    {couponDiscount === 0 && totalPrice < selectedCoupon.minimum_order_value && (
+                                    {!isCouponEligible && (
                                         <div style={{ fontSize: '11px', color: '#d32f2f', marginTop: '4px', fontWeight: 500 }}>
-                                            Add ৳{selectedCoupon.minimum_order_value - totalPrice} more to use this coupon
+                                            Add ৳{selectedCoupon.minimum_order_value - selectedSubtotal} more to use this coupon
                                         </div>
                                     )}
                                 </div>
@@ -546,7 +701,7 @@ export default function CartPage() {
                                             zIndex: 20, maxHeight: '240px', overflowY: 'auto',
                                         }}>
                                             {coupons.map((coupon) => {
-                                                const meetsMin = totalPrice >= coupon.minimum_order_value;
+                                                const meetsMin = selectedSubtotal >= coupon.minimum_order_value;
                                                 return (
                                                     <button
                                                         key={coupon.id}
@@ -587,15 +742,17 @@ export default function CartPage() {
                                                                 whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                                                             }}>
                                                                 {coupon.description || (
-                                                                    coupon.discount_type === 'percentage'
-                                                                        ? `${coupon.discount_value}% off`
-                                                                        : `৳${coupon.discount_value} off`
+                                                                    coupon.discount_type === 'free_shipping'
+                                                                        ? 'Free Shipping'
+                                                                        : coupon.discount_type === 'percentage'
+                                                                            ? `${coupon.discount_value}% off`
+                                                                            : `৳${coupon.discount_value} off`
                                                                 )}
                                                                 {coupon.minimum_order_value > 0 && ` • Min ৳${coupon.minimum_order_value}`}
                                                             </div>
                                                             {!meetsMin && (
                                                                 <div style={{ fontSize: '10px', color: '#d32f2f', marginTop: '2px', fontWeight: 500 }}>
-                                                                    Need ৳{coupon.minimum_order_value - totalPrice} more
+                                                                    Need ৳{coupon.minimum_order_value - selectedSubtotal} more
                                                                 </div>
                                                             )}
                                                         </div>
@@ -605,9 +762,11 @@ export default function CartPage() {
                                                             fontFamily: "'Outfit', sans-serif",
                                                             whiteSpace: 'nowrap',
                                                         }}>
-                                                            {coupon.discount_type === 'percentage'
-                                                                ? `${coupon.discount_value}%`
-                                                                : `৳${coupon.discount_value}`
+                                                            {coupon.discount_type === 'free_shipping'
+                                                                ? 'FREE'
+                                                                : coupon.discount_type === 'percentage'
+                                                                    ? `${coupon.discount_value}%`
+                                                                    : `৳${coupon.discount_value}`
                                                             }
                                                         </div>
                                                     </button>
@@ -622,8 +781,8 @@ export default function CartPage() {
                         {/* Price Breakdown */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '16px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
-                                <span style={{ color: '#666' }}>Subtotal ({totalItems} items)</span>
-                                <span style={{ fontWeight: 600, color: '#1a1a1a' }}>৳{totalPrice.toLocaleString('en-IN')}</span>
+                                <span style={{ color: '#666' }}>Subtotal ({selectedTotalItems} {selectedTotalItems === 1 ? 'item' : 'items'})</span>
+                                <span style={{ fontWeight: 600, color: '#1a1a1a' }}>৳{selectedSubtotal.toLocaleString('en-IN')}</span>
                             </div>
                             {savings > 0 && (
                                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '14px' }}>
@@ -657,34 +816,52 @@ export default function CartPage() {
                         }}>
                             <span style={{ fontSize: '16px', fontWeight: 700, color: '#1a1a1a' }}>Total</span>
                             <span style={{ fontSize: '24px', fontWeight: 800, color: '#1a1a1a' }}>
-                                ৳{(totalPrice - couponDiscount).toLocaleString('en-IN')}
+                                ৳{(selectedSubtotal - couponDiscount).toLocaleString('en-IN')}
                             </span>
                         </div>
 
                         {/* Checkout Button */}
-                        <Link ref={checkoutBtnRef} href="/checkout" className="cart-checkout-btn" style={{
-                            display: 'block', width: '100%', padding: '16px', background: '#f5c518', color: '#1a1a1a',
-                            border: 'none', borderRadius: '12px', fontSize: '15px', fontWeight: 700,
-                            letterSpacing: '0.5px', cursor: 'pointer', transition: 'all 0.2s ease',
-                            textTransform: 'uppercase', fontFamily: "'Inter', sans-serif", marginBottom: '12px',
-                            textDecoration: 'none', textAlign: 'center',
-                        }}
-                            onClick={() => {
-                                // Save coupon info for checkout page
-                                if (selectedCoupon && couponDiscount > 0) {
-                                    sessionStorage.setItem('checkout_coupon', JSON.stringify({
-                                        code: selectedCoupon.code,
-                                        discount: couponDiscount,
-                                    }));
-                                } else {
-                                    sessionStorage.removeItem('checkout_coupon');
-                                }
+                        <button
+                            ref={checkoutBtnRef}
+                            type="button"
+                            disabled={selectedCartItems.length === 0}
+                            className="cart-checkout-btn"
+                            style={{
+                                display: 'block',
+                                width: '100%',
+                                padding: '16px',
+                                background: selectedCartItems.length === 0 ? '#e0e0e0' : '#f5c518',
+                                color: selectedCartItems.length === 0 ? '#888' : '#1a1a1a',
+                                border: 'none',
+                                borderRadius: '12px',
+                                fontSize: '15px',
+                                fontWeight: 700,
+                                letterSpacing: '0.5px',
+                                cursor: selectedCartItems.length === 0 ? 'not-allowed' : 'pointer',
+                                transition: 'all 0.2s ease',
+                                textTransform: 'uppercase',
+                                fontFamily: "'Inter', sans-serif",
+                                marginBottom: '12px',
+                                textAlign: 'center',
                             }}
-                            onMouseEnter={(e) => { e.currentTarget.style.background = '#e6b800'; e.currentTarget.style.transform = 'translateY(-1px)'; }}
-                            onMouseLeave={(e) => { e.currentTarget.style.background = '#f5c518'; e.currentTarget.style.transform = 'translateY(0)'; }}
+                            onClick={() => proceedWithItems(selectedCartItems)}
+                            onMouseEnter={(e) => {
+                                if (selectedCartItems.length === 0) return;
+                                e.currentTarget.style.background = '#e6b800';
+                                e.currentTarget.style.transform = 'translateY(-1px)';
+                            }}
+                            onMouseLeave={(e) => {
+                                if (selectedCartItems.length === 0) return;
+                                e.currentTarget.style.background = '#f5c518';
+                                e.currentTarget.style.transform = 'translateY(0)';
+                            }}
                         >
-                            Proceed to Checkout
-                        </Link>
+                            {selectedCartItems.length === 0
+                                ? 'Select Items to Checkout'
+                                : selectedCartItems.length < items.length
+                                    ? `Proceed to Checkout (${selectedTotalItems} Selected)`
+                                    : 'Proceed to Checkout'}
+                        </button>
 
                         {/* Trust Icons */}
                         <div style={{
@@ -840,9 +1017,9 @@ export default function CartPage() {
                 )}
             </AnimatePresence>
 
-            {showStickyBtn && (
-                <Link
-                    href="/checkout"
+            {showStickyBtn && selectedCartItems.length > 0 && (
+                <button
+                    type="button"
                     className="cart-sticky-checkout-btn"
                     style={{
                         background: '#f5c518',
@@ -852,22 +1029,14 @@ export default function CartPage() {
                         letterSpacing: '0.5px',
                         textTransform: 'uppercase',
                         fontFamily: "'Inter', sans-serif",
-                        textDecoration: 'none',
                         textAlign: 'center',
+                        border: 'none',
+                        cursor: 'pointer',
                     }}
-                    onClick={() => {
-                        if (selectedCoupon && couponDiscount > 0) {
-                            sessionStorage.setItem('checkout_coupon', JSON.stringify({
-                                code: selectedCoupon.code,
-                                discount: couponDiscount,
-                            }));
-                        } else {
-                            sessionStorage.removeItem('checkout_coupon');
-                        }
-                    }}
+                    onClick={() => proceedWithItems(selectedCartItems)}
                 >
-                    Proceed to Checkout (৳{(totalPrice - couponDiscount).toLocaleString('en-IN')})
-                </Link>
+                    Proceed to Checkout (৳{(selectedSubtotal - couponDiscount).toLocaleString('en-IN')})
+                </button>
             )}
         </div>
     );

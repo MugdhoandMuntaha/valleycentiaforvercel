@@ -3,6 +3,7 @@
 import { useState, useRef } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import { Search, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSearch, type SearchProduct } from '@/hooks/useSearch';
@@ -14,6 +15,7 @@ interface MobileSearchBarProps {
 }
 
 export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
+    const router = useRouter();
     const [searchFocused, setSearchFocused] = useState(false);
     const mobileSearchRef = useRef<HTMLDivElement>(null);
 
@@ -36,6 +38,15 @@ export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
         resetSearch();
     };
 
+    const handleSearchSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+        e.preventDefault();
+        const trimmed = searchQuery.trim();
+        if (!trimmed) return;
+        setSearchFocused(false);
+        resetSearch();
+        router.push(`/shop?q=${encodeURIComponent(trimmed)}`);
+    };
+
     return (
         <div
             ref={mobileSearchRef}
@@ -48,7 +59,10 @@ export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
                 zIndex: 900,
             }}
         >
-            <div
+            <form
+                role="search"
+                onSubmit={handleSearchSubmit}
+                onClick={() => setSearchFocused(true)}
                 style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -59,12 +73,23 @@ export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
                     height: '40px',
                     width: '100%',
                     transition: 'border-color 0.2s ease',
+                    margin: 0,
                 }}
             >
                 <Search size={16} style={{ color: '#888', flexShrink: 0 }} />
                 <input
-                    type="text"
+                    type="search"
+                    name="q"
+                    id="mobile-site-search"
                     placeholder="Search products..."
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
+                    data-bwignore="true"
+                    data-form-type="other"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onFocus={() => setSearchFocused(true)}
@@ -79,7 +104,7 @@ export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
                         fontFamily: "'Inter', sans-serif",
                     }}
                 />
-            </div>
+            </form>
 
             {/* Mobile Search Dropdown */}
             <AnimatePresence>
@@ -268,7 +293,7 @@ export default function MobileSearchBar({ allProducts }: MobileSearchBarProps) {
                                                         }}>
                                                             ৳{product.price}
                                                         </span>
-                                                        {product.originalPrice > 0 && (
+                                                        {product.originalPrice > product.price && (
                                                             <span style={{
                                                                 fontFamily: "'Inter', sans-serif",
                                                                 fontSize: '11px',

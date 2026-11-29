@@ -20,6 +20,8 @@ import {
     Tag,
     SplitSquareVertical,
     Users,
+    LayoutGrid,
+    ShoppingBag,
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 
@@ -30,6 +32,7 @@ const navItems = [
     { label: 'Brands', href: '/admin/brands', icon: Crown },
     { label: 'Visible Changes', href: '/admin/visible-changes', icon: SplitSquareVertical },
     { label: 'Hero Slides', href: '/admin/hero-slides', icon: ImageIcon },
+    { label: 'Promo Banners', href: '/admin/promo-banners', icon: LayoutGrid },
     { label: 'Sections', href: '/admin/sections', icon: Layers },
     { label: 'Navigation', href: '/admin/navigation', icon: Menu },
     { label: 'About Page', href: '/admin/about', icon: FileText },
@@ -44,27 +47,30 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const { user, role, loading, signOut } = useAuth();
     const [checking, setChecking] = useState(true);
 
-    useEffect(() => {
-        // Safety fallback: if auth resolution hangs longer than 2.5s, redirect to login
-        const timer = setTimeout(() => {
-            if (checking) {
-                console.warn('[AdminLayout] Auth check timed out, redirecting to login...');
-                window.location.href = '/auth?redirect=/admin';
-            }
-        }, 2500);
+    const loginRedirectUrl = `/auth?redirect=${encodeURIComponent(pathname || '/admin')}`;
 
+    useEffect(() => {
         if (!loading) {
             if (!user) {
-                window.location.href = '/auth?redirect=/admin';
-            } else if (role !== 'admin') {
+                window.location.href = loginRedirectUrl;
+            } else if (role !== 'admin' && role !== 'superadmin') {
                 window.location.href = (process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000') + '/?error=unauthorized';
-            } else {
+            } else if (checking) {
                 setChecking(false);
             }
+            return;
         }
 
+        if (!checking) return;
+
+        // Safety fallback: if auth resolution genuinely hangs longer than 10s, redirect to login
+        const timer = setTimeout(() => {
+            console.warn('[AdminLayout] Auth check timed out, redirecting to login...');
+            window.location.href = loginRedirectUrl;
+        }, 10000);
+
         return () => clearTimeout(timer);
-    }, [user, role, loading, checking, router]);
+    }, [user, role, loading, checking, loginRedirectUrl]);
 
     const handleSignOut = async () => {
         await signOut();
@@ -92,7 +98,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     Verifying admin access...
                 </p>
                 <a
-                    href="/auth?redirect=/admin"
+                    href={loginRedirectUrl}
                     style={{
                         marginTop: '4px',
                         color: 'var(--color-accent, #f5c518)',
@@ -112,11 +118,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const displayName = user?.fullName || user?.name || user?.email?.split('@')[0] || 'Admin';
     const displayEmail = user?.email || '';
     const initials = displayName
-        .split(' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
         .map((w: string) => w[0])
         .join('')
         .toUpperCase()
-        .slice(0, 2);
+        .slice(0, 2) || 'A';
 
     return (
         <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--color-bg)' }}>
@@ -199,7 +207,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 </div>
 
                 {/* Nav Items */}
-                <nav style={{ padding: '16px 12px', flex: 1 }}>
+                <nav style={{ padding: '16px 12px', flex: 1, overflowY: 'auto' }}>
                     {navItems.map((item) => {
                         const isActive = item.href === '/admin'
                             ? pathname === '/admin'
@@ -284,6 +292,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             </div>
                         </div>
                     </div>
+
+                    {/* OMS Panel */}
+                    <a
+                        href={process.env.NEXT_PUBLIC_OMS_URL || 'http://localhost:3002/admin'}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '10px 14px',
+                            borderRadius: 'var(--radius-md)',
+                            fontSize: 13,
+                            color: 'var(--color-accent)',
+                            textDecoration: 'none',
+                            transition: 'color var(--transition-fast)',
+                            marginBottom: 4,
+                        }}
+                    >
+                        <ShoppingBag size={16} />
+                        OMS Panel
+                    </a>
 
                     {/* Back to Store */}
                     <a
@@ -384,6 +412,21 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             <Shield size={12} />
                             Admin
                         </span>
+                        <a
+                            href={process.env.NEXT_PUBLIC_OMS_URL || 'http://localhost:3002/admin'}
+                            style={{
+                                fontSize: 13,
+                                color: 'var(--color-accent)',
+                                textDecoration: 'none',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                marginRight: 6,
+                            }}
+                        >
+                            <ShoppingBag size={14} />
+                            OMS
+                        </a>
                         <a
                             href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}
                             style={{

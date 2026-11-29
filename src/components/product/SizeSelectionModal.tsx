@@ -8,6 +8,7 @@ import { createPortal } from 'react-dom';
 import type { SectionProduct } from '@/data/homeSections';
 import { useBodyScrollLock } from '@/hooks/useBodyScrollLock';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
+import { getVariantPrimaryImage, formatSizeLabel, calculateVariantPricing, resolveDisplayImage, getVariantAltText, VARIANT_IMAGE_PLACEHOLDER } from '@/lib/variantUtils';
 import QuantitySelector from './QuantitySelector';
 
 export type ProductSize = NonNullable<SectionProduct['sizes']>[number];
@@ -47,14 +48,40 @@ export default function SizeSelectionModal({
         onClose,
     });
 
+    // Single source of truth: the displayed image is derived from the selected size on every render
+    // (no state copy), so opening or switching never shows a stale image for a frame.
+    const targetImageUrl = getVariantPrimaryImage(product, selectedSize);
+    const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(() => new Set());
+    const displaySrc = resolveDisplayImage(targetImageUrl, failedUrls);
+
+    // Preload every size's primary image once the popup is open, so switching is instant.
+    // Keyed on the URL list (not the product object) to avoid re-running on every render.
+    const preloadKey = isOpen && product?.sizes
+        ? product.sizes.map((sz) => getVariantPrimaryImage(product, sz)).join('|')
+        : '';
+
+    useEffect(() => {
+        if (!preloadKey || typeof window === 'undefined') return;
+        preloadKey.split('|').forEach((url) => {
+            if (url && url !== VARIANT_IMAGE_PLACEHOLDER) {
+                const preload = new window.Image();
+                preload.src = url;
+            }
+        });
+    }, [preloadKey]);
+
     if (!mounted || !isOpen) return null;
 
     const currentPrice = selectedSize ? selectedSize.price : product.price;
-    const discountPercent = product.discountPercent || 0;
-    const origPrice = discountPercent > 0 ? Math.ceil(currentPrice / (1 - discountPercent / 100)) : 0;
+    const pricing = calculateVariantPricing(currentPrice, product.discountPercent, product.originalPrice);
+    const maxStock = selectedSize
+        ? (selectedSize.stockQuantity !== undefined ? selectedSize.stockQuantity : product.stockQuantity)
+        : product.stockQuantity;
     const isOutOfStock = selectedSize
         ? (selectedSize.stockQuantity !== undefined && selectedSize.stockQuantity <= 0)
         : product.inStock === false;
+    const resolvedMax = maxStock !== undefined ? Math.max(1, maxStock) : undefined;
+    const altText = getVariantAltText(product.title, selectedSize);
 
     return createPortal(
         <AnimatePresence>
@@ -137,6 +164,7 @@ export default function SizeSelectionModal({
                             style={{
                                 width: '120px',
                                 height: '120px',
+                                aspectRatio: '1 / 1',
                                 position: 'relative',
                                 background: '#f8f6f3',
                                 borderRadius: '16px',
@@ -145,11 +173,25 @@ export default function SizeSelectionModal({
                                 border: '1px solid #f0f0f0',
                             }}
                         >
+                            {/* Keyed by URL: each swap mounts a fresh element (fade-in), and an earlier
+                                selection's late load/error can only affect its own unmounted element. */}
                             <Image
-                                src={product.image}
-                                alt={product.title}
+                                key={displaySrc}
+                                className="size-modal-image"
+                                src={displaySrc}
+                                alt={altText}
                                 fill
+                                sizes="120px"
                                 style={{ objectFit: 'cover' }}
+                                onError={() => {
+                                    const failed = displaySrc;
+                                    setFailedUrls((prev) => {
+                                        if (prev.has(failed)) return prev;
+                                        const next = new Set(prev);
+                                        next.add(failed);
+                                        return next;
+                                    });
+                                }}
                             />
                         </div>
 
@@ -192,9 +234,9 @@ export default function SizeSelectionModal({
                                         color: '#1a1a1a',
                                     }}
                                 >
-                                    ৳{currentPrice * quantity}
+                                    ৳{pricing.price * quantity}
                                 </span>
-                                {discountPercent > 0 && (
+                                {pricing.strikePrice && (
                                     <>
                                         <span
                                             style={{
@@ -204,25 +246,32 @@ export default function SizeSelectionModal({
                                                 textDecoration: 'line-through',
                                             }}
                                         >
-                                            ৳{origPrice * quantity}
+                                            ৳{pricing.strikePrice * quantity}
                                         </span>
-                                        <span
-                                            style={{
-                                                fontFamily: "'Inter', sans-serif",
-                                                fontSize: '11px',
-                                                fontWeight: 700,
-                                                color: '#2e7d32',
-                                                background: '#e8f5e9',
-                                                padding: '2px 6px',
-                                                borderRadius: '4px',
-                                            }}
-                                        >
-                                            {Math.ceil(discountPercent)}% OFF
-                                        </span>
+                                        {pricing.discountPercent > 0 && (
+                                            <span
+                                                style={{
+                                                    fontFamily: "'Inter', sans-serif",
+                                                    fontSize: '11px',
+                                                    fontWeight: 700,
+                                                    color: '#2e7d32',
+                                                    background: '#e8f5e9',
+                                                    padding: '2px 6px',
+                                                    borderRadius: '4px',
+                                                }}
+                                            >
+                                                {pricing.discountPercent}% OFF
+                                            </span>
+                                        )}
                                     </>
                                 )}
                             </div>
                         </div>
+                    </div>
+
+                    {/* Accessible Screen Reader Status Announcement */}
+                    <div className="sr-only" aria-live="polite" aria-atomic="true">
+                        {selectedSize ? `Selected size: ${selectedSize.label}, Price: ৳${pricing.price * quantity}` : ''}
                     </div>
 
                     {/* Size Selector */}
@@ -244,12 +293,20 @@ export default function SizeSelectionModal({
                                 {product.sizes.map((sz) => {
                                     const isSelected = selectedSize?.id === sz.id;
                                     const isSizeOutOfStock = sz.stockQuantity !== undefined && sz.stockQuantity <= 0;
+                                    const { primary, secondary } = formatSizeLabel(sz.label, sz.ml);
 
                                     return (
                                         <button
                                             type="button"
                                             key={sz.id}
-                                            onClick={() => onSelectSize(sz)}
+                                            onClick={() => {
+                                                onSelectSize(sz);
+                                                if (sz.stockQuantity !== undefined && sz.stockQuantity > 0 && quantity > sz.stockQuantity) {
+                                                    onQuantityChange(sz.stockQuantity);
+                                                }
+                                            }}
+                                            aria-pressed={isSelected}
+                                            aria-label={`${primary}${secondary ? ` ${secondary}` : ''}${isSizeOutOfStock ? ', out of stock' : ''}`}
                                             style={{
                                                 padding: '10px 18px',
                                                 borderRadius: '12px',
@@ -274,8 +331,8 @@ export default function SizeSelectionModal({
                                                 textDecoration: isSizeOutOfStock ? 'line-through' : 'none',
                                             }}
                                         >
-                                            <span>{sz.label}</span>
-                                            {sz.ml && (
+                                            <span>{primary}</span>
+                                            {secondary && (
                                                 <span
                                                     style={{
                                                         fontSize: '11px',
@@ -283,7 +340,7 @@ export default function SizeSelectionModal({
                                                         fontWeight: 400,
                                                     }}
                                                 >
-                                                    ({sz.ml})
+                                                    {secondary}
                                                 </span>
                                             )}
                                         </button>
@@ -297,6 +354,7 @@ export default function SizeSelectionModal({
                     <QuantitySelector
                         quantity={quantity}
                         onChange={onQuantityChange}
+                        max={resolvedMax}
                     />
 
                     {/* Confirm Button */}
@@ -333,7 +391,7 @@ export default function SizeSelectionModal({
                             e.currentTarget.style.boxShadow = 'none';
                         }}
                     >
-                        {isOutOfStock ? 'Out of stock' : 'Confirm to cart'}
+                        {isOutOfStock ? 'This size is out of stock' : 'Confirm to cart'}
                     </button>
                 </div>
                 
@@ -348,6 +406,16 @@ export default function SizeSelectionModal({
                             opacity: 1;
                             transform: translateY(0) scale(1);
                         }
+                    }
+                    @keyframes sizeModalImageFade {
+                        from { opacity: 0.35; }
+                        to { opacity: 1; }
+                    }
+                    .size-modal-image {
+                        animation: sizeModalImageFade 160ms ease-out;
+                    }
+                    @media (prefers-reduced-motion: reduce) {
+                        .size-modal-image { animation: none; }
                     }
                 ` }} />
             </div>

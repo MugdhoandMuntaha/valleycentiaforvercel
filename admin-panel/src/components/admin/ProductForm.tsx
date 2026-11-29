@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import {
     Save, ArrowLeft, Plus, Trash2, ChevronDown, ChevronUp,
     ImageIcon, Tag, Star, Sparkles, Settings, FileText,
-    DollarSign, Package as PackageIcon, Search, Layers, Ticket, Upload,
+    DollarSign, Package as PackageIcon, Search, Layers, Ticket, Upload, ArrowUp, ArrowDown, AlertTriangle, CheckCircle2, MoveRight, Globe,
 } from 'lucide-react';
 import { uploadFile } from '@/lib/upload';
 import {
@@ -26,6 +26,35 @@ interface Props {
 function useSection(defaultOpen = true) {
     const [open, setOpen] = useState(defaultOpen);
     return { open, toggle: () => setOpen(o => !o) };
+}
+
+const sectionHeaderStyle: React.CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: '16px 20px',
+    cursor: 'pointer',
+    userSelect: 'none',
+};
+
+function SectionHeader({
+    icon: Icon,
+    title,
+    section,
+}: {
+    icon: React.ComponentType<{ size: number; style?: React.CSSProperties }>;
+    title: string;
+    section: ReturnType<typeof useSection>;
+}) {
+    return (
+        <div style={sectionHeaderStyle} onClick={section.toggle}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <Icon size={18} style={{ color: 'var(--color-accent)' }} />
+                <span style={{ fontSize: 15, fontWeight: 600, fontFamily: "'Outfit', sans-serif" }}>{title}</span>
+            </div>
+            {section.open ? <ChevronUp size={16} style={{ color: 'var(--color-text-muted)' }} /> : <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} />}
+        </div>
+    );
 }
 
 // ============================================================================
@@ -74,8 +103,14 @@ export default function ProductForm({ productId }: Props) {
     const [categories, setCategories] = useState<CategoryOption[]>([]);
     const [sections, setSections] = useState<SectionOption[]>([]);
     const [loading, setLoading] = useState(isEdit);
+    const [loadError, setLoadError] = useState<string | null>(null);
     const [saving, setSaving] = useState(false);
     const [uploadingIndices, setUploadingIndices] = useState<{ [key: number]: boolean }>({});
+    const [selectedImageTab, setSelectedImageTab] = useState<string>('shared');
+    const [isUploadingImages, setIsUploadingImages] = useState(false);
+    const [uploadProgressMsg, setUploadProgressMsg] = useState<string>('');
+    const [isDirty, setIsDirty] = useState(false);
+    const [draggedImageIdx, setDraggedImageIdx] = useState<number | null>(null);
     const [tagsInput, setTagsInput] = useState('');
     const [concernsInput, setConcernsInput] = useState('');
 
@@ -98,9 +133,42 @@ export default function ProductForm({ productId }: Props) {
     const [sectionsDropdownOpen, setSectionsDropdownOpen] = useState(false);
 
     // Load brands/categories + product data (if editing)
+    // Prompt before leaving if there are unsaved changes
+    useEffect(() => {
+        const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+            if (isDirty && !saving) {
+                e.preventDefault();
+                e.returnValue = '';
+            }
+        };
+        window.addEventListener('beforeunload', handleBeforeUnload);
+        return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+    }, [isDirty, saving]);
+
+    useEffect(() => {
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && sectionsDropdownOpen) {
+                setSectionsDropdownOpen(false);
+            }
+        };
+        window.addEventListener('keydown', handleKeyDown);
+        return () => window.removeEventListener('keydown', handleKeyDown);
+    }, [sectionsDropdownOpen]);
+
+    // Sync total stock quantity when size variants exist
+    useEffect(() => {
+        if (form.sizes.length > 0) {
+            const totalSizeStock = form.sizes.reduce((sum, s) => sum + (s.stock_quantity || 0), 0);
+            if (form.stock_quantity !== totalSizeStock) {
+                setForm(f => ({ ...f, stock_quantity: totalSizeStock }));
+            }
+        }
+    }, [form.sizes, form.stock_quantity]);
+
     useEffect(() => {
         async function init() {
             try {
+                setLoadError(null);
                 const { brands: b, categories: c, sections: s } = await getBrandsAndCategories();
                 setBrands(b || []);
                 setCategories(c || []);
@@ -113,17 +181,18 @@ export default function ProductForm({ productId }: Props) {
                 if (productId) {
                     const product = await getAdminProductById(productId);
                     if (product) {
+                        const canonicalSub = product.subtitle || product.short_description || '';
                         setForm({
                             name: product.name,
                             slug: product.slug,
-                            subtitle: product.subtitle || '',
-                            short_description: product.short_description || '',
+                            subtitle: canonicalSub,
+                            short_description: canonicalSub,
                             description: product.description || '',
                             how_to_use: product.how_to_use || '',
                             ingredients: product.ingredients || '',
                             base_price: product.compare_at_price || product.base_price,
                             discount_percent: product.discount_percent,
-                            cost_price: product.cost_price,
+                            cost_price: product.cost_price ?? product.base_price,
                             sku: product.sku || '',
                             barcode: product.barcode || '',
                             weight_grams: product.weight_grams,
@@ -139,12 +208,15 @@ export default function ProductForm({ productId }: Props) {
                             brand_id: product.brand_id,
                             category_id: product.category_id,
                             images: product.images.map(i => ({
+                                id: i.id,
                                 url: i.url,
                                 alt_text: i.alt_text || '',
                                 is_primary: i.is_primary,
                                 sort_order: i.sort_order,
+                                variant_id: i.variant_id || null,
                             })),
                             sizes: product.sizes.map(s => ({
+                                id: s.id,
                                 label: s.label,
                                 ml_value: s.ml_value || '',
                                 price: s.price,
@@ -181,11 +253,15 @@ export default function ProductForm({ productId }: Props) {
                             setAssignedCouponId(pcRow.couponId);
                             setCouponPrice(pcRow.couponPrice);
                         }
+                    } else {
+                        setLoadError('Product not found or you do not have permission.');
                     }
-                    setLoading(false);
                 }
-            } catch (err) {
+            } catch (err: any) {
                 console.error("Failed to initialize ProductForm", err);
+                setLoadError(err?.message || 'Failed to load product data.');
+            } finally {
+                setLoading(false);
             }
         }
         init();
@@ -208,13 +284,18 @@ export default function ProductForm({ productId }: Props) {
 
     // Auto-slug from name
     function handleNameChange(name: string) {
-        const slug = name
-            .toLowerCase()
-            .replace(/[^a-z0-9\s-]/g, '')
-            .replace(/\s+/g, '-')
-            .replace(/-+/g, '-')
-            .trim();
-        setForm(f => ({ ...f, name, slug }));
+        setIsDirty(true);
+        if (!isEdit) {
+            const slug = name
+                .toLowerCase()
+                .replace(/[^a-z0-9\s-]/g, '')
+                .replace(/\s+/g, '-')
+                .replace(/-+/g, '-')
+                .trim();
+            setForm(f => ({ ...f, name, slug }));
+        } else {
+            setForm(f => ({ ...f, name }));
+        }
     }
 
     // Save
@@ -225,6 +306,10 @@ export default function ProductForm({ productId }: Props) {
         }
         if (!form.slug.trim()) {
             alert('Product slug is required');
+            return;
+        }
+        if ((form.subtitle || '').trim().length > 100) {
+            alert('Subtitle / short description cannot exceed 100 characters');
             return;
         }
         if ((form.cost_price || 0) <= 0) {
@@ -268,9 +353,10 @@ export default function ProductForm({ productId }: Props) {
 
             // Save coupon assignment using Mongoose helper
             if (savedProductId) {
-                await assignProductCoupon(savedProductId, assignedCouponId || null, couponPrice || null);
+                await assignProductCoupon(savedProductId, assignedCouponId || null, couponPrice ?? null);
             }
 
+            setIsDirty(false);
             router.push('/admin/products');
         } catch (err: any) {
             console.error('Save error:', err);
@@ -319,15 +405,6 @@ export default function ProductForm({ productId }: Props) {
         fontWeight: 500,
         color: 'var(--color-text-secondary)',
         marginBottom: 6,
-    };
-
-    const sectionHeaderStyle: React.CSSProperties = {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        padding: '16px 20px',
-        cursor: 'pointer',
-        userSelect: 'none',
     };
 
     const sectionBodyStyle: React.CSSProperties = {
@@ -399,22 +476,6 @@ export default function ProductForm({ productId }: Props) {
         background: '#fff',
         transition: 'left var(--transition-fast)',
     });
-
-    // ========================================================================
-    // SECTION HEADER RENDERER
-    // ========================================================================
-
-    function SectionHeader({ icon: Icon, title, section }: { icon: React.ComponentType<{ size: number; style?: React.CSSProperties }>; title: string; section: ReturnType<typeof useSection> }) {
-        return (
-            <div style={sectionHeaderStyle} onClick={section.toggle}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Icon size={18} style={{ color: 'var(--color-accent)' }} />
-                    <span style={{ fontSize: 15, fontWeight: 600, fontFamily: "'Outfit', sans-serif" }}>{title}</span>
-                </div>
-                {section.open ? <ChevronUp size={16} style={{ color: 'var(--color-text-muted)' }} /> : <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} />}
-            </div>
-        );
-    }
 
     // ========================================================================
     // LOADING STATE
@@ -504,6 +565,20 @@ export default function ProductForm({ productId }: Props) {
                 </button>
             </div>
 
+            {loadError && (
+                <div style={{
+                    padding: '12px 16px',
+                    marginBottom: 20,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: 'var(--color-error)',
+                    fontSize: 14,
+                }}>
+                    {loadError}
+                </div>
+            )}
+
             {/* ─── BASIC INFO ─── */}
             <div style={{ ...cardStyle, overflow: 'visible' }}>
                 <SectionHeader icon={PackageIcon} title="Basic Information" section={basicSection} />
@@ -524,19 +599,40 @@ export default function ProductForm({ productId }: Props) {
                                 <input
                                     style={inputStyle}
                                     value={form.slug}
-                                    onChange={e => setForm(f => ({ ...f, slug: e.target.value }))}
+                                    onChange={e => { setIsDirty(true); setForm(f => ({ ...f, slug: e.target.value })); }}
                                     placeholder="auto-generated-from-name"
                                 />
                             </div>
                         </div>
                         <div style={{ marginBottom: 16 }}>
-                            <label style={labelStyle}>Subtitle</label>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                <label style={labelStyle}>Subtitle / short description</label>
+                                <span style={{
+                                    fontSize: 12,
+                                    color: (form.subtitle?.length || 0) > 100 ? 'var(--color-error)' : 'var(--color-text-muted)',
+                                    fontWeight: (form.subtitle?.length || 0) > 100 ? 600 : 400,
+                                }}>
+                                    {form.subtitle?.length || 0} / 100
+                                </span>
+                            </div>
                             <input
-                                style={inputStyle}
+                                style={{
+                                    ...inputStyle,
+                                    borderColor: (form.subtitle?.length || 0) > 100 ? 'var(--color-error)' : undefined,
+                                }}
+                                maxLength={100}
                                 value={form.subtitle}
-                                onChange={e => setForm(f => ({ ...f, subtitle: e.target.value }))}
-                                placeholder="e.g. 250 ml | For All Hair Types"
+                                onChange={e => {
+                                    const val = e.target.value;
+                                    setForm(f => ({ ...f, subtitle: val, short_description: val }));
+                                }}
+                                placeholder="One-liner for product cards and subtitle (e.g. 250 ml | For All Hair Types)"
                             />
+                            {(form.subtitle?.length || 0) > 100 && (
+                                <p style={{ fontSize: 12, color: 'var(--color-error)', margin: '4px 0 0 0' }}>
+                                    Subtitle / short description cannot exceed 100 characters.
+                                </p>
+                            )}
                         </div>
                         <div style={gridTwoCol}>
                             <div>
@@ -667,7 +763,7 @@ export default function ProductForm({ productId }: Props) {
                                     step="0.01"
                                     style={inputStyle}
                                     value={form.cost_price ?? ''}
-                                    onChange={e => setForm(f => ({ ...f, cost_price: parseFloat(e.target.value) || 0 }))}
+                                    onChange={e => { setIsDirty(true); setForm(f => ({ ...f, cost_price: parseFloat(e.target.value) || 0 })); }}
                                     placeholder="e.g. 80.00"
                                 />
                             </div>
@@ -675,10 +771,16 @@ export default function ProductForm({ productId }: Props) {
                                 <label style={labelStyle}>Discount %</label>
                                 <input
                                     type="number"
+                                    min={0}
+                                    max={99}
                                     step="0.01"
                                     style={inputStyle}
                                     value={form.discount_percent || ''}
-                                    onChange={e => setForm(f => ({ ...f, discount_percent: parseFloat(e.target.value) || 0 }))}
+                                    onChange={e => {
+                                        const val = Math.min(99, Math.max(0, parseFloat(e.target.value) || 0));
+                                        setIsDirty(true);
+                                        setForm(f => ({ ...f, discount_percent: val }));
+                                    }}
                                     placeholder="e.g. 20"
                                 />
                             </div>
@@ -700,7 +802,7 @@ export default function ProductForm({ productId }: Props) {
                                 <input
                                     style={inputStyle}
                                     value={form.sku}
-                                    onChange={e => setForm(f => ({ ...f, sku: e.target.value }))}
+                                    onChange={e => { setIsDirty(true); setForm(f => ({ ...f, sku: e.target.value })); }}
                                     placeholder="e.g. BA-SHM-001"
                                 />
                             </div>
@@ -715,20 +817,11 @@ export default function ProductForm({ productId }: Props) {
                 {descSection.open && (
                     <div style={sectionBodyStyle}>
                         <div style={{ marginBottom: 16 }}>
-                            <label style={labelStyle}>Short Description</label>
-                            <input
-                                style={inputStyle}
-                                value={form.short_description}
-                                onChange={e => setForm(f => ({ ...f, short_description: e.target.value }))}
-                                placeholder="One-liner for product cards"
-                            />
-                        </div>
-                        <div style={{ marginBottom: 16 }}>
                             <label style={labelStyle}>Full Description</label>
                             <textarea
                                 style={textareaStyle}
                                 value={form.description}
-                                onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                                onChange={e => { setIsDirty(true); setForm(f => ({ ...f, description: e.target.value })); }}
                                 placeholder="Detailed product description..."
                             />
                         </div>
@@ -737,7 +830,7 @@ export default function ProductForm({ productId }: Props) {
                             <textarea
                                 style={{ ...textareaStyle, minHeight: 80 }}
                                 value={form.how_to_use}
-                                onChange={e => setForm(f => ({ ...f, how_to_use: e.target.value }))}
+                                onChange={e => { setIsDirty(true); setForm(f => ({ ...f, how_to_use: e.target.value })); }}
                                 placeholder="Usage instructions..."
                             />
                         </div>
@@ -746,7 +839,7 @@ export default function ProductForm({ productId }: Props) {
                             <textarea
                                 style={{ ...textareaStyle, minHeight: 80 }}
                                 value={form.ingredients}
-                                onChange={e => setForm(f => ({ ...f, ingredients: e.target.value }))}
+                                onChange={e => { setIsDirty(true); setForm(f => ({ ...f, ingredients: e.target.value })); }}
                                 placeholder="List of ingredients..."
                             />
                         </div>
@@ -761,12 +854,19 @@ export default function ProductForm({ productId }: Props) {
                     <div style={sectionBodyStyle}>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 20 }}>
                             <div>
-                                <label style={labelStyle}>Stock Quantity</label>
+                                <label style={labelStyle}>
+                                    Stock Quantity {form.sizes.length > 0 ? '(Sum of sizes)' : ''}
+                                </label>
                                 <input
                                     type="number"
-                                    style={inputStyle}
-                                    value={form.stock_quantity}
-                                    onChange={e => setForm(f => ({ ...f, stock_quantity: parseInt(e.target.value) || 0 }))}
+                                    readOnly={form.sizes.length > 0}
+                                    style={form.sizes.length > 0 ? { ...inputStyle, opacity: 0.7, cursor: 'not-allowed' } : inputStyle}
+                                    value={form.sizes.length > 0 ? form.sizes.reduce((sum, s) => sum + (s.stock_quantity || 0), 0) : form.stock_quantity}
+                                    onChange={e => {
+                                        if (form.sizes.length > 0) return;
+                                        setIsDirty(true);
+                                        setForm(f => ({ ...f, stock_quantity: Math.max(0, parseInt(e.target.value) || 0) }));
+                                    }}
                                 />
                             </div>
                             <div>
@@ -775,7 +875,7 @@ export default function ProductForm({ productId }: Props) {
                                     type="number"
                                     style={inputStyle}
                                     value={form.low_stock_threshold}
-                                    onChange={e => setForm(f => ({ ...f, low_stock_threshold: parseInt(e.target.value) || 5 }))}
+                                    onChange={e => { setIsDirty(true); setForm(f => ({ ...f, low_stock_threshold: parseInt(e.target.value) || 5 })); }}
                                 />
                             </div>
                             <div>
@@ -784,7 +884,7 @@ export default function ProductForm({ productId }: Props) {
                                     type="number"
                                     style={inputStyle}
                                     value={form.weight_grams ?? ''}
-                                    onChange={e => setForm(f => ({ ...f, weight_grams: e.target.value ? parseInt(e.target.value) : null }))}
+                                    onChange={e => { setIsDirty(true); setForm(f => ({ ...f, weight_grams: e.target.value ? parseInt(e.target.value) : null })); }}
                                 />
                             </div>
                         </div>
@@ -827,141 +927,16 @@ export default function ProductForm({ productId }: Props) {
                 )}
             </div>
 
-            {/* ─── IMAGES ─── */}
-            <div style={cardStyle}>
-                <SectionHeader icon={ImageIcon} title={`Images (${form.images.length})`} section={imagesSection} />
-                {imagesSection.open && (
-                    <div style={sectionBodyStyle}>
-                        {form.images.map((img, i) => (
-                            <div key={i} style={{
-                                display: 'flex',
-                                gap: 12,
-                                alignItems: 'center',
-                                marginBottom: 12,
-                                padding: 12,
-                                background: 'var(--color-bg-tertiary)',
-                                borderRadius: 'var(--radius-sm)',
-                            }}>
-                                <div style={{ flex: 1, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flex: '1 1 300px' }}>
-                                        <input
-                                            style={{ ...inputStyle, flex: 1 }}
-                                            value={img.url}
-                                            onChange={e => {
-                                                const updated = [...form.images];
-                                                updated[i] = { ...updated[i], url: e.target.value };
-                                                setForm(f => ({ ...f, images: updated }));
-                                            }}
-                                            placeholder="Image URL"
-                                        />
-                                        <label style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            gap: 6,
-                                            padding: '10px 14px',
-                                            background: 'var(--color-bg-secondary)',
-                                            border: '1px solid var(--color-border)',
-                                            borderRadius: 'var(--radius-sm)',
-                                            color: 'var(--color-text-secondary)',
-                                            cursor: uploadingIndices[i] ? 'not-allowed' : 'pointer',
-                                            fontSize: 13,
-                                            fontWeight: 500,
-                                            transition: 'all var(--transition-fast)',
-                                            opacity: uploadingIndices[i] ? 0.7 : 1,
-                                            whiteSpace: 'nowrap',
-                                        }}>
-                                            <Upload size={14} />
-                                            {uploadingIndices[i] ? 'Uploading...' : 'Upload'}
-                                            <input
-                                                type="file"
-                                                accept="image/*"
-                                                disabled={uploadingIndices[i]}
-                                                style={{ display: 'none' }}
-                                                onChange={async (e) => {
-                                                    const file = e.target.files?.[0];
-                                                    if (!file) return;
-                                                    setUploadingIndices(prev => ({ ...prev, [i]: true }));
-                                                    try {
-                                                        const url = await uploadFile(file);
-                                                        const updated = [...form.images];
-                                                        updated[i] = { ...updated[i], url };
-                                                        setForm(f => ({ ...f, images: updated }));
-                                                    } catch (err: any) {
-                                                        alert(err.message || 'Upload failed');
-                                                    } finally {
-                                                        setUploadingIndices(prev => ({ ...prev, [i]: false }));
-                                                    }
-                                                }}
-                                            />
-                                        </label>
-                                    </div>
-                                    <input
-                                        style={{ ...inputStyle, flex: '1 1 150px' }}
-                                        value={img.alt_text}
-                                        onChange={e => {
-                                            const updated = [...form.images];
-                                            updated[i] = { ...updated[i], alt_text: e.target.value };
-                                            setForm(f => ({ ...f, images: updated }));
-                                        }}
-                                        placeholder="Alt text"
-                                    />
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            const updated = form.images.map((im, idx) => ({
-                                                ...im,
-                                                is_primary: idx === i,
-                                            }));
-                                            setForm(f => ({ ...f, images: updated }));
-                                        }}
-                                        style={{
-                                            padding: '4px 10px',
-                                            borderRadius: 'var(--radius-sm)',
-                                            border: '1px solid',
-                                            borderColor: img.is_primary ? 'var(--color-accent)' : 'var(--color-border)',
-                                            background: img.is_primary ? 'var(--color-accent-glow)' : 'transparent',
-                                            color: img.is_primary ? 'var(--color-accent)' : 'var(--color-text-muted)',
-                                            fontSize: 11,
-                                            fontWeight: 600,
-                                            cursor: 'pointer',
-                                            whiteSpace: 'nowrap',
-                                        }}
-                                    >
-                                        {img.is_primary ? '★ Primary' : 'Set Primary'}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => setForm(f => ({ ...f, images: f.images.filter((_, idx) => idx !== i) }))}
-                                        style={removeBtnStyle}
-                                    >
-                                        <Trash2 size={13} />
-                                    </button>
-                                </div>
-                            </div>
-                        ))}
-                        <button
-                            type="button"
-                            onClick={() => setForm(f => ({
-                                ...f,
-                                images: [...f.images, { url: '', alt_text: '', is_primary: f.images.length === 0, sort_order: f.images.length }],
-                            }))}
-                            style={addBtnStyle}
-                        >
-                            <Plus size={14} /> Add Image
-                        </button>
-                    </div>
-                )}
-            </div>
-
-            {/* ─── SIZES ─── */}
+            {/* ─── SIZES / VARIANTS ─── */}
             <div style={cardStyle}>
                 <SectionHeader icon={Tag} title={`Sizes / Variants (${form.sizes.length})`} section={sizesSection} />
                 {sizesSection.open && (
                     <div style={sectionBodyStyle}>
+                        <p style={{ fontSize: 13, color: 'var(--color-text-secondary)', marginBottom: 14 }}>
+                            Configure sizes or variants for this product. You can upload dedicated images for each size in the section below.
+                        </p>
                         {form.sizes.map((size, i) => (
-                            <div key={i} style={{
+                            <div key={size.id || i} style={{
                                 display: 'flex',
                                 gap: 10,
                                 alignItems: 'center',
@@ -972,44 +947,48 @@ export default function ProductForm({ productId }: Props) {
                                 flexWrap: 'wrap',
                             }}>
                                 <input
-                                    style={{ ...inputStyle, flex: '0 0 100px' }}
+                                    style={{ ...inputStyle, flex: '0 0 120px' }}
                                     value={size.label}
                                     onChange={e => {
                                         const updated = [...form.sizes];
                                         updated[i] = { ...updated[i], label: e.target.value };
                                         setForm(f => ({ ...f, sizes: updated }));
+                                        setIsDirty(true);
                                     }}
-                                    placeholder="Label"
+                                    placeholder="Label (e.g. 50ml, Large)"
                                 />
                                 <input
-                                    style={{ ...inputStyle, flex: '0 0 80px' }}
-                                    value={size.ml_value}
+                                    style={{ ...inputStyle, flex: '0 0 90px' }}
+                                    value={size.ml_value || ''}
                                     onChange={e => {
                                         const updated = [...form.sizes];
                                         updated[i] = { ...updated[i], ml_value: e.target.value };
                                         setForm(f => ({ ...f, sizes: updated }));
+                                        setIsDirty(true);
                                     }}
                                     placeholder="ml value"
                                 />
                                 <input
                                     type="number"
-                                    style={{ ...inputStyle, flex: '0 0 90px' }}
+                                    style={{ ...inputStyle, flex: '0 0 100px' }}
                                     value={size.price || ''}
                                     onChange={e => {
                                         const updated = [...form.sizes];
                                         updated[i] = { ...updated[i], price: parseFloat(e.target.value) || 0 };
                                         setForm(f => ({ ...f, sizes: updated }));
+                                        setIsDirty(true);
                                     }}
-                                    placeholder="Price"
+                                    placeholder="Price (৳)"
                                 />
                                 <input
                                     type="number"
-                                    style={{ ...inputStyle, flex: '0 0 80px' }}
+                                    style={{ ...inputStyle, flex: '0 0 90px' }}
                                     value={size.stock_quantity || ''}
                                     onChange={e => {
                                         const updated = [...form.sizes];
                                         updated[i] = { ...updated[i], stock_quantity: parseInt(e.target.value) || 0 };
                                         setForm(f => ({ ...f, sizes: updated }));
+                                        setIsDirty(true);
                                     }}
                                     placeholder="Stock"
                                 />
@@ -1018,25 +997,39 @@ export default function ProductForm({ productId }: Props) {
                                     onClick={() => {
                                         const updated = form.sizes.map((s, idx) => ({ ...s, is_default: idx === i }));
                                         setForm(f => ({ ...f, sizes: updated }));
+                                        setIsDirty(true);
                                     }}
                                     style={{
-                                        padding: '4px 10px',
+                                        padding: '5px 12px',
                                         borderRadius: 'var(--radius-sm)',
                                         border: '1px solid',
                                         borderColor: size.is_default ? 'var(--color-accent)' : 'var(--color-border)',
                                         background: size.is_default ? 'var(--color-accent-glow)' : 'transparent',
                                         color: size.is_default ? 'var(--color-accent)' : 'var(--color-text-muted)',
-                                        fontSize: 11,
+                                        fontSize: 12,
                                         fontWeight: 600,
                                         cursor: 'pointer',
                                         whiteSpace: 'nowrap',
                                     }}
                                 >
-                                    {size.is_default ? '★ Default' : 'Default'}
+                                    {size.is_default ? '★ Default Size' : 'Set Default'}
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => setForm(f => ({ ...f, sizes: f.sizes.filter((_, idx) => idx !== i) }))}
+                                    title="Delete this size"
+                                    onClick={() => {
+                                        const sizeToRemove = form.sizes[i];
+                                        setForm(f => ({
+                                            ...f,
+                                            sizes: f.sizes.filter((_, idx) => idx !== i),
+                                            // Revert size images to shared so no orphan references exist
+                                            images: f.images.map(img => (img.variant_id === sizeToRemove.id ? { ...img, variant_id: null } : img))
+                                        }));
+                                        if (selectedImageTab === sizeToRemove.id) {
+                                            setSelectedImageTab('shared');
+                                        }
+                                        setIsDirty(true);
+                                    }}
                                     style={removeBtnStyle}
                                 >
                                     <Trash2 size={13} />
@@ -1045,14 +1038,500 @@ export default function ProductForm({ productId }: Props) {
                         ))}
                         <button
                             type="button"
-                            onClick={() => setForm(f => ({
-                                ...f,
-                                sizes: [...f.sizes, { label: '', ml_value: '', price: 0, sku_suffix: '', stock_quantity: 0, is_default: f.sizes.length === 0, is_active: true, sort_order: f.sizes.length }],
-                            }))}
+                            onClick={() => {
+                                const newId = 'temp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+                                setForm(f => ({
+                                    ...f,
+                                    sizes: [...f.sizes, {
+                                        id: newId,
+                                        label: '',
+                                        ml_value: '',
+                                        price: 0,
+                                        sku_suffix: '',
+                                        stock_quantity: 0,
+                                        is_default: f.sizes.length === 0,
+                                        is_active: true,
+                                        sort_order: f.sizes.length,
+                                    }],
+                                }));
+                                setIsDirty(true);
+                            }}
                             style={addBtnStyle}
                         >
-                            <Plus size={14} /> Add Size
+                            <Plus size={14} /> Add Size Variant
                         </button>
+                    </div>
+                )}
+            </div>
+
+            {/* ─── IMAGES BY SIZE ─── */}
+            <div style={cardStyle}>
+                <SectionHeader icon={ImageIcon} title={`Images by Size (${form.images.length})`} section={imagesSection} />
+                {imagesSection.open && (
+                    <div style={sectionBodyStyle}>
+                        {/* Group Tabs Header */}
+                        <div style={{
+                            display: 'flex',
+                            gap: 8,
+                            flexWrap: 'wrap',
+                            marginBottom: 16,
+                            paddingBottom: 12,
+                            borderBottom: '1px solid var(--color-border)'
+                        }}>
+                            {/* Shared images tab */}
+                            {(() => {
+                                const sharedCount = form.images.filter(img => !img.variant_id).length;
+                                const isSelected = selectedImageTab === 'shared';
+                                return (
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedImageTab('shared')}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 8,
+                                            padding: '8px 14px',
+                                            borderRadius: 'var(--radius-sm)',
+                                            border: '1px solid',
+                                            borderColor: isSelected ? 'var(--color-accent)' : 'var(--color-border)',
+                                            background: isSelected ? 'var(--color-accent-glow)' : 'var(--color-bg-tertiary)',
+                                            color: isSelected ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                                            fontWeight: isSelected ? 600 : 500,
+                                            fontSize: 13,
+                                            cursor: 'pointer',
+                                            transition: 'all 0.15s ease',
+                                        }}
+                                    >
+                                        <Globe size={14} />
+                                        Shared (All Sizes)
+                                        <span style={{
+                                            background: isSelected ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                                            color: isSelected ? '#fff' : 'var(--color-text-muted)',
+                                            borderRadius: '10px',
+                                            padding: '1px 7px',
+                                            fontSize: 11,
+                                            fontWeight: 700,
+                                        }}>
+                                            {sharedCount}
+                                        </span>
+                                    </button>
+                                );
+                            })()}
+
+                            {/* Size-specific tabs */}
+                            {form.sizes.map((s, idx) => {
+                                const sizeCount = form.images.filter(img => img.variant_id === s.id).length;
+                                const isSelected = selectedImageTab === s.id;
+                                const label = s.label || s.ml_value || ('Size #' + (idx + 1));
+                                return (
+                                    <button
+                                        key={s.id || idx}
+                                        type="button"
+                                        onClick={() => setSelectedImageTab(s.id || 'shared')}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 8,
+                                            padding: '8px 14px',
+                                            borderRadius: 'var(--radius-sm)',
+                                            border: '1px solid',
+                                            borderColor: isSelected ? 'var(--color-accent)' : 'var(--color-border)',
+                                            background: isSelected ? 'var(--color-accent-glow)' : 'var(--color-bg-tertiary)',
+                                            color: isSelected ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                                            fontWeight: isSelected ? 600 : 500,
+                                            fontSize: 13,
+                                            cursor: 'pointer',
+                                            transition: 'all 0.15s ease',
+                                        }}
+                                    >
+                                        <Tag size={13} />
+                                        {label}
+                                        <span style={{
+                                            background: isSelected ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
+                                            color: isSelected ? '#fff' : 'var(--color-text-muted)',
+                                            borderRadius: '10px',
+                                            padding: '1px 7px',
+                                            fontSize: 11,
+                                            fontWeight: 700,
+                                        }}>
+                                            {sizeCount}
+                                        </span>
+                                        {sizeCount === 0 && (
+                                            <span
+                                                title="No size-specific images; this size will fall back to shared images on the storefront"
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 3,
+                                                    fontSize: 10,
+                                                    padding: '2px 6px',
+                                                    borderRadius: '4px',
+                                                    background: '#fffbeb',
+                                                    color: '#b45309',
+                                                    border: '1px solid #fde68a',
+                                                    fontWeight: 600,
+                                                }}
+                                            >
+                                                <AlertTriangle size={11} />
+                                                Fallback to shared
+                                            </span>
+                                        )}
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {/* Active Group Content */}
+                        {(() => {
+                            const isShared = selectedImageTab === 'shared';
+                            const activeSize = form.sizes.find(s => s.id === selectedImageTab);
+                            const groupTitle = isShared ? 'Shared Images (All Sizes)' : `Images for ${activeSize?.label || activeSize?.ml_value || 'Selected Size'}`;
+                            const groupImages = form.images.filter(img => isShared ? !img.variant_id : img.variant_id === selectedImageTab);
+
+                            const handleFiles = async (files: FileList | null) => {
+                                if (!files || !files.length) return;
+                                const fileList = Array.from(files);
+
+                                if (groupImages.length + fileList.length > 10) {
+                                    alert(`Maximum 10 images allowed for this size. You currently have ${groupImages.length} images.`);
+                                    return;
+                                }
+
+                                const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
+                                for (const f of fileList) {
+                                    if (f.size > 5 * 1024 * 1024) {
+                                        alert(`File "${f.name}" exceeds the 5 MB maximum size limit.`);
+                                        return;
+                                    }
+                                    const ext = f.name.substring(f.name.lastIndexOf('.')).toLowerCase();
+                                    if (!allowedExts.includes(ext)) {
+                                        alert(`File "${f.name}" is not supported. Allowed formats: JPG, PNG, WebP.`);
+                                        return;
+                                    }
+                                }
+
+                                setIsUploadingImages(true);
+                                setUploadProgressMsg(`Uploading ${fileList.length} image(s)...`);
+
+                                try {
+                                    const uploadedItems: Array<{
+                                        url: string;
+                                        alt_text: string;
+                                        is_primary: boolean;
+                                        sort_order: number;
+                                        variant_id: string | null;
+                                    }> = [];
+                                    for (let i = 0; i < fileList.length; i++) {
+                                        const file = fileList[i];
+                                        setUploadProgressMsg(`Uploading (${i + 1}/${fileList.length}): ${file.name}...`);
+                                        const url = await uploadFile(file);
+                                        const isPrimary = groupImages.length === 0 && uploadedItems.length === 0;
+                                        uploadedItems.push({
+                                            url,
+                                            alt_text: activeSize?.label ? `${form.name} - ${activeSize.label}` : form.name,
+                                            is_primary: isPrimary,
+                                            sort_order: groupImages.length + uploadedItems.length,
+                                            variant_id: isShared ? null : (selectedImageTab || null),
+                                        });
+                                    }
+
+                                    setForm(f => ({ ...f, images: [...f.images, ...uploadedItems] }));
+                                    setIsDirty(true);
+                                } catch (err: any) {
+                                    alert(err.message || 'Image upload failed');
+                                } finally {
+                                    setIsUploadingImages(false);
+                                    setUploadProgressMsg('');
+                                }
+                            };
+
+                            return (
+                                <div>
+                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                                        <div>
+                                            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                                                {groupTitle}
+                                            </h4>
+                                            <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--color-text-muted)' }}>
+                                                {isShared
+                                                    ? 'These images appear for all sizes, or as a fallback when a size has no custom images.'
+                                                    : 'When a customer selects this size on the product page, the gallery scrolls to these images.'}
+                                                {' '}({groupImages.length} / 10 images)
+                                            </p>
+                                        </div>
+                                    </div>
+
+                                    {/* Drag & Drop Upload Zone */}
+                                    <div
+                                        onDragOver={e => { e.preventDefault(); e.stopPropagation(); }}
+                                        onDrop={e => {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            handleFiles(e.dataTransfer.files);
+                                        }}
+                                        style={{
+                                            border: '2px dashed var(--color-border)',
+                                            borderRadius: 'var(--radius-md)',
+                                            padding: '24px 16px',
+                                            textAlign: 'center',
+                                            background: 'var(--color-bg-tertiary)',
+                                            cursor: isUploadingImages ? 'not-allowed' : 'pointer',
+                                            marginBottom: 16,
+                                            transition: 'border-color 0.2s',
+                                        }}
+                                        onClick={() => {
+                                            if (isUploadingImages) return;
+                                            const el = document.getElementById('file-upload-input-' + selectedImageTab) as HTMLInputElement | null;
+                                            el?.click();
+                                        }}
+                                    >
+                                        <input
+                                            id={'file-upload-input-' + selectedImageTab}
+                                            type="file"
+                                            multiple
+                                            accept=".jpg,.jpeg,.png,.webp"
+                                            style={{ display: 'none' }}
+                                            onChange={e => { handleFiles(e.target.files); e.target.value = ''; }}
+                                        />
+                                        <Upload size={24} style={{ margin: '0 auto 8px', color: 'var(--color-accent)' }} />
+                                        <p style={{ margin: '0 0 4px', fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                                            {isUploadingImages ? uploadProgressMsg : 'Drag & drop images here, or click to browse'}
+                                        </p>
+                                        <p style={{ margin: 0, fontSize: 11, color: 'var(--color-text-muted)' }}>
+                                            JPG, PNG, or WebP up to 5 MB each. Up to 10 images for this size.
+                                        </p>
+                                    </div>
+
+                                    {/* Image Cards List for this Group */}
+                                    {groupImages.length === 0 ? (
+                                        <div style={{
+                                            padding: 24,
+                                            textAlign: 'center',
+                                            color: 'var(--color-text-muted)',
+                                            background: 'var(--color-bg-secondary)',
+                                            borderRadius: 'var(--radius-sm)',
+                                            fontSize: 13,
+                                            border: '1px solid var(--color-border)'
+                                        }}>
+                                            No images uploaded for this group yet.
+                                        </div>
+                                    ) : (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                            {groupImages.map((img, groupIdx) => {
+                                                const globalIdx = form.images.findIndex(item => item === img);
+                                                return (
+                                                    <div
+                                                        key={img.url + '_' + groupIdx}
+                                                        draggable
+                                                        onDragStart={() => setDraggedImageIdx(groupIdx)}
+                                                        onDragOver={e => e.preventDefault()}
+                                                        onDrop={() => {
+                                                            if (draggedImageIdx === null || draggedImageIdx === groupIdx) return;
+                                                            // Reorder within group
+                                                            const reorderedGroup = [...groupImages];
+                                                            const [moved] = reorderedGroup.splice(draggedImageIdx, 1);
+                                                            reorderedGroup.splice(groupIdx, 0, moved);
+                                                            // Update sort orders
+                                                            reorderedGroup.forEach((item, idx) => { item.sort_order = idx; });
+                                                            // Merge back to form.images
+                                                            const otherImages = form.images.filter(item => isShared ? !!item.variant_id : item.variant_id !== selectedImageTab);
+                                                            setForm(f => ({ ...f, images: [...otherImages, ...reorderedGroup] }));
+                                                            setDraggedImageIdx(null);
+                                                            setIsDirty(true);
+                                                        }}
+                                                        style={{
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: 12,
+                                                            padding: 10,
+                                                            background: 'var(--color-bg-tertiary)',
+                                                            border: '1px solid var(--color-border)',
+                                                            borderRadius: 'var(--radius-sm)',
+                                                            flexWrap: 'wrap',
+                                                        }}
+                                                    >
+                                                        {/* Reorder Up/Down buttons */}
+                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                                                            <button
+                                                                type="button"
+                                                                disabled={groupIdx === 0}
+                                                                title="Move up"
+                                                                onClick={() => {
+                                                                    if (groupIdx === 0) return;
+                                                                    const reordered = [...groupImages];
+                                                                    const temp = reordered[groupIdx - 1];
+                                                                    reordered[groupIdx - 1] = reordered[groupIdx];
+                                                                    reordered[groupIdx] = temp;
+                                                                    reordered.forEach((item, idx) => { item.sort_order = idx; });
+                                                                    const other = form.images.filter(item => isShared ? !!item.variant_id : item.variant_id !== selectedImageTab);
+                                                                    setForm(f => ({ ...f, images: [...other, ...reordered] }));
+                                                                    setIsDirty(true);
+                                                                }}
+                                                                style={{
+                                                                    padding: '2px 4px',
+                                                                    background: 'transparent',
+                                                                    border: 'none',
+                                                                    color: groupIdx === 0 ? 'var(--color-border)' : 'var(--color-text-secondary)',
+                                                                    cursor: groupIdx === 0 ? 'default' : 'pointer',
+                                                                }}
+                                                            >
+                                                                <ArrowUp size={13} />
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={groupIdx === groupImages.length - 1}
+                                                                title="Move down"
+                                                                onClick={() => {
+                                                                    if (groupIdx === groupImages.length - 1) return;
+                                                                    const reordered = [...groupImages];
+                                                                    const temp = reordered[groupIdx + 1];
+                                                                    reordered[groupIdx + 1] = reordered[groupIdx];
+                                                                    reordered[groupIdx] = temp;
+                                                                    reordered.forEach((item, idx) => { item.sort_order = idx; });
+                                                                    const other = form.images.filter(item => isShared ? !!item.variant_id : item.variant_id !== selectedImageTab);
+                                                                    setForm(f => ({ ...f, images: [...other, ...reordered] }));
+                                                                    setIsDirty(true);
+                                                                }}
+                                                                style={{
+                                                                    padding: '2px 4px',
+                                                                    background: 'transparent',
+                                                                    border: 'none',
+                                                                    color: groupIdx === groupImages.length - 1 ? 'var(--color-border)' : 'var(--color-text-secondary)',
+                                                                    cursor: groupIdx === groupImages.length - 1 ? 'default' : 'pointer',
+                                                                }}
+                                                            >
+                                                                <ArrowDown size={13} />
+                                                            </button>
+                                                        </div>
+
+                                                        {/* Thumbnail Preview */}
+                                                        <div style={{
+                                                            width: 48,
+                                                            height: 48,
+                                                            borderRadius: 'var(--radius-sm)',
+                                                            overflow: 'hidden',
+                                                            background: '#f8f9fa',
+                                                            border: '1px solid var(--color-border)',
+                                                            position: 'relative',
+                                                            flexShrink: 0
+                                                        }}>
+                                                            <img
+                                                                src={img.url}
+                                                                alt={img.alt_text || 'Product image'}
+                                                                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                                            />
+                                                        </div>
+
+                                                        {/* Alt text and URL input */}
+                                                        <div style={{ flex: '1 1 200px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                                            <input
+                                                                style={{ ...inputStyle, flex: '1 1 140px' }}
+                                                                value={img.alt_text}
+                                                                onChange={e => {
+                                                                    const updated = [...form.images];
+                                                                    updated[globalIdx] = { ...updated[globalIdx], alt_text: e.target.value };
+                                                                    setForm(f => ({ ...f, images: updated }));
+                                                                    setIsDirty(true);
+                                                                }}
+                                                                placeholder="Alt text"
+                                                            />
+                                                        </div>
+
+                                                        {/* Move to another group selector */}
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                                            <span style={{ fontSize: 11, color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>Group:</span>
+                                                            <select
+                                                                value={img.variant_id || 'shared'}
+                                                                onChange={e => {
+                                                                    const newTarget = e.target.value === 'shared' ? null : e.target.value;
+                                                                    const targetGroupImages = form.images.filter((item, i) => i !== globalIdx && (item.variant_id || null) === newTarget);
+                                                                    if (targetGroupImages.length >= 10) {
+                                                                        alert('Target image group already has the maximum of 10 images.');
+                                                                        return;
+                                                                    }
+                                                                    const targetAlreadyHasPrimary = targetGroupImages.some(item => item.is_primary);
+                                                                    const updated = [...form.images];
+                                                                    updated[globalIdx] = {
+                                                                        ...updated[globalIdx],
+                                                                        variant_id: newTarget,
+                                                                        is_primary: targetAlreadyHasPrimary ? false : updated[globalIdx].is_primary,
+                                                                    };
+                                                                    setForm(f => ({ ...f, images: updated }));
+                                                                    setIsDirty(true);
+                                                                }}
+                                                                style={{
+                                                                    padding: '4px 8px',
+                                                                    borderRadius: 'var(--radius-sm)',
+                                                                    border: '1px solid var(--color-border)',
+                                                                    background: 'var(--color-bg-secondary)',
+                                                                    color: 'var(--color-text-secondary)',
+                                                                    fontSize: 11,
+                                                                    cursor: 'pointer',
+                                                                }}
+                                                            >
+                                                                <option value="shared">📁 Shared (all sizes)</option>
+                                                                {form.sizes.map(s => (
+                                                                    <option key={s.id} value={s.id}>
+                                                                        📦 {s.label || s.ml_value || 'Size'}
+                                                                    </option>
+                                                                ))}
+                                                            </select>
+                                                        </div>
+
+                                                        {/* Primary for this group toggle */}
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => {
+                                                                // Toggle primary within this specific group
+                                                                const updated = form.images.map(item => {
+                                                                    const isInSameGroup = isShared ? !item.variant_id : item.variant_id === selectedImageTab;
+                                                                    if (isInSameGroup) {
+                                                                        return { ...item, is_primary: item === img };
+                                                                    }
+                                                                    return item;
+                                                                });
+                                                                setForm(f => ({ ...f, images: updated }));
+                                                                setIsDirty(true);
+                                                            }}
+                                                            style={{
+                                                                padding: '4px 10px',
+                                                                borderRadius: 'var(--radius-sm)',
+                                                                border: '1px solid',
+                                                                borderColor: img.is_primary ? 'var(--color-accent)' : 'var(--color-border)',
+                                                                background: img.is_primary ? 'var(--color-accent-glow)' : 'transparent',
+                                                                color: img.is_primary ? 'var(--color-accent)' : 'var(--color-text-muted)',
+                                                                fontSize: 11,
+                                                                fontWeight: 600,
+                                                                cursor: 'pointer',
+                                                                whiteSpace: 'nowrap',
+                                                            }}
+                                                        >
+                                                            {img.is_primary ? '★ Primary' : 'Set Primary'}
+                                                        </button>
+
+                                                        {/* Delete button */}
+                                                        <button
+                                                            type="button"
+                                                            title="Delete this image"
+                                                            onClick={() => {
+                                                                setForm(f => ({
+                                                                    ...f,
+                                                                    images: f.images.filter((_, idx) => idx !== globalIdx),
+                                                                }));
+                                                                setIsDirty(true);
+                                                            }}
+                                                            style={removeBtnStyle}
+                                                        >
+                                                            <Trash2 size={13} />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })()}
                     </div>
                 )}
             </div>

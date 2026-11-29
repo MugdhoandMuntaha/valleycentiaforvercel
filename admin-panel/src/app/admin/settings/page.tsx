@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import {
     Settings,
@@ -144,19 +144,26 @@ export default function AdminSettingsPage() {
     const [saved, setSaved] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    useEffect(() => {
-        loadSettings();
+    const loadSettings = useCallback(async () => {
+        setLoading(true);
+        setError(null);
+        try {
+            const data = await getAdminSiteSettings();
+            setSettings(data);
+            const values: Record<string, Record<string, unknown>> = {};
+            data.forEach(s => { values[s.key] = { ...s.value }; });
+            setEditValues(values);
+        } catch (err: any) {
+            console.error('Failed to load site settings:', err);
+            setError(err?.message || 'Failed to load site settings');
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
-    const loadSettings = async () => {
-        setLoading(true);
-        const data = await getAdminSiteSettings();
-        setSettings(data);
-        const values: Record<string, Record<string, unknown>> = {};
-        data.forEach(s => { values[s.key] = { ...s.value }; });
-        setEditValues(values);
-        setLoading(false);
-    };
+    useEffect(() => {
+        void loadSettings();
+    }, [loadSettings]);
 
     const handleFieldChange = (settingKey: string, fieldKey: string, value: string | number | boolean) => {
         setEditValues(prev => ({
@@ -171,9 +178,30 @@ export default function AdminSettingsPage() {
     const handleSave = async (settingKey: string) => {
         setSaving(settingKey);
         setError(null);
+        const meta = SETTING_META[settingKey];
+        const sanitizedPayload: Record<string, unknown> = { ...(editValues[settingKey] || {}) };
+        if (meta) {
+            for (const field of meta.fields) {
+                if (field.type === 'number') {
+                    const raw = sanitizedPayload[field.key];
+                    if (raw === '' || raw === null || raw === undefined) {
+                        setError(`Invalid number in "${field.label}" (cannot be empty; enter 0 or greater)`);
+                        setSaving(null);
+                        return;
+                    }
+                    const num = typeof raw === 'number' ? raw : Number(raw);
+                    if (!Number.isFinite(num) || num < 0) {
+                        setError(`Invalid number in "${field.label}" (must be 0 or greater)`);
+                        setSaving(null);
+                        return;
+                    }
+                    sanitizedPayload[field.key] = num;
+                }
+            }
+        }
         if (settingKey === 'footer_links') {
             try {
-                const jsonStr = editValues[settingKey]?.links_json as string;
+                const jsonStr = sanitizedPayload.links_json as string;
                 JSON.parse(jsonStr);
             } catch (e: any) {
                 setError('Invalid JSON format in Footer Links: ' + e.message);
@@ -182,7 +210,7 @@ export default function AdminSettingsPage() {
             }
         }
         try {
-            const result = await updateSiteSetting(settingKey, editValues[settingKey]);
+            const result = await updateSiteSetting(settingKey, sanitizedPayload);
             if (result.error) {
                 setError(result.error);
             } else {
@@ -424,7 +452,7 @@ export default function AdminSettingsPage() {
                             }}>
                                 <button
                                     onClick={() => handleSave(setting.key)}
-                                    disabled={!changed && !isSaved}
+                                    disabled={(!changed && !isSaved) || isSaving}
                                     style={{
                                         display: 'flex', alignItems: 'center', gap: 6,
                                         padding: '8px 18px',
@@ -462,6 +490,7 @@ export default function AdminSettingsPage() {
                     );
                 })}
             </div>
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

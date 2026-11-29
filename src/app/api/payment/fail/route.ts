@@ -10,17 +10,21 @@ export async function POST(req: NextRequest) {
         if (tran_id) {
             await connectToDatabase();
             await Order.findOneAndUpdate(
-                { transactionId: tran_id },
+                { transactionId: tran_id, paymentStatus: 'pending', status: { $in: ['pending', 'on_hold'] } },
                 {
-                    paymentStatus: 'failed',
-                    $push: { statusHistory: { status: 'failed', note: 'Payment failed' } }
+                    $set: {
+                        status: 'failed',
+                        paymentStatus: 'failed',
+                        idempotencyKey: null,
+                    },
+                    $push: { statusHistory: { status: 'failed', note: 'Payment failed' } },
                 }
             );
         }
 
-        return NextResponse.redirect(new URL('/checkout/fail', req.url));
+        return NextResponse.redirect(new URL('/checkout/fail', req.url), { status: 303 });
     } catch (err) {
         console.error('Payment fail callback error:', err);
-        return NextResponse.redirect(new URL('/checkout/fail', req.url));
+        return NextResponse.redirect(new URL('/checkout/fail', req.url), { status: 303 });
     }
 }

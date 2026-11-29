@@ -1,0 +1,532 @@
+.launcherWrap {
+    position: fixed;
+    right: 20px;
+    bottom: 22px;
+    z-index: 1050;
+}
+
+.launcherWrapRaised {
+    bottom: 84px;
+}
+
+.launcherBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    height: 48px;
+    padding: 0 18px 0 14px;
+    border-radius: 9999px;
+    border: 1px solid rgba(201, 169, 110, 0.55);
+    background: linear-gradient(135deg, #16161a 0%, #0d0d10 100%);
+    color: #fafafa;
+    font-family: var(--font-outfit), 'Outfit', sans-serif;
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.launcherBtn:hover {
+    transform: translateY(-2px);
+    border-color: #e2c992;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65), 0 0 22px rgba(201, 169, 110, 0.25);
+}
+
+.launcherBadgeIcon {
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: linear-gradient(135deg, #c9a96e 0%, #e2c992 100%);
+    color: #0a0a0b;
+    flex-shrink: 0;
+}
+
+.panelBackdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 1055;
+    display: none;
+}
+
+.chatPanel {
+    position: fixed;
+    right: 20px;
+    bottom: 82px;
+    width: min(410px, calc(100vw - 24px));
+    height: min(620px, calc(100dvh - 108px));
+    max-height: calc(100dvh - 108px);
+    background: #111114;
+    border: 1px solid rgba(201, 169, 110, 0.28);
+    border-radius: 18px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    z-index: 1060;
+    color: #fafafa;
+    font-family: var(--font-inter), 'Inter', sans-serif;
+}
+
+.panelHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 16px;
+    background: linear-gradient(180deg, #17171c 0%, #121216 100%);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    flex-shrink: 0;
+}
+
+.headerIdentity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.headerAvatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #c9a96e 0%, #e2c992 100%);
+    color: #0a0a0b;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.headerTitle {
+    font-family: var(--font-outfit), 'Outfit', sans-serif;
+    font-size: 14.5px;
+    font-weight: 700;
+    color: #fafafa;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.statusDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: #22c55e;
+    display: inline-block;
+}
+
+.headerSubtitle {
+    font-size: 11px;
+    color: #a1a1aa;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.headerActions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.iconBtn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.04);
+    color: #d4d4d8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 150ms ease, color 150ms ease;
+}
+
+.iconBtn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: #ffffff;
+}
+
+.messagesArea {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overscroll-behavior: contain;
+}
+
+.welcomeBox {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.welcomeTitle {
+    font-family: var(--font-outfit), 'Outfit', sans-serif;
+    font-size: 15px;
+    font-weight: 700;
+    color: #e2c992;
+}
+
+.welcomeDesc {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #d4d4d8;
+}
+
+.quickPromptsGrid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.chipBtn {
+    border: 1px solid rgba(201, 169, 110, 0.32);
+    background: rgba(201, 169, 110, 0.08);
+    color: #f4e6c8;
+    font-size: 11.5px;
+    line-height: 1.3;
+    padding: 6px 10px;
+    border-radius: 9999px;
+    cursor: pointer;
+    text-align: left;
+    transition: background 150ms ease, border-color 150ms ease;
+}
+
+.chipBtn:hover:not(:disabled) {
+    background: rgba(201, 169, 110, 0.18);
+    border-color: #e2c992;
+}
+
+.chipBtn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.msgRowUser {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.msgRowBot {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+}
+
+.bubbleUser {
+    max-width: 85%;
+    padding: 9px 13px;
+    border-radius: 14px 14px 4px 14px;
+    background: linear-gradient(135deg, #c9a96e 0%, #d8ba80 100%);
+    color: #0a0a0b;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.bubbleBot {
+    max-width: 94%;
+    padding: 10px 13px;
+    border-radius: 14px 14px 14px 4px;
+    background: #1a1a1f;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #e4e4e7;
+    font-size: 13px;
+    word-break: break-word;
+}
+
+.productCardsList {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.productCard {
+    display: flex;
+    gap: 10px;
+    padding: 8px;
+    border-radius: 11px;
+    background: #17171b;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    align-items: center;
+}
+
+.productImgLink {
+    width: 54px;
+    height: 54px;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #0d0d10;
+    flex-shrink: 0;
+    display: block;
+}
+
+.productImg {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.productBody {
+    flex: 1;
+    min-width: 0;
+}
+
+.productName {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #fafafa;
+    text-decoration: none;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.productName:hover {
+    color: #e2c992;
+}
+
+.productMeta {
+    font-size: 11px;
+    color: #a1a1aa;
+    margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.productPrice {
+    color: #e2c992;
+    font-weight: 700;
+    font-size: 12px;
+}
+
+.productActions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.addCartBtn {
+    padding: 5px 9px;
+    border-radius: 7px;
+    border: none;
+    background: #c9a96e;
+    color: #0a0a0b;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.addCartBtn:disabled {
+    background: #27272a;
+    color: #71717a;
+    cursor: not-allowed;
+}
+
+.orderCard {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 11px;
+    background: #17171b;
+    border: 1px solid rgba(201, 169, 110, 0.3);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12px;
+}
+
+.orderRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.statusBadge {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 9999px;
+    background: rgba(34, 197, 94, 0.16);
+    color: #4ade80;
+}
+
+.actionsRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.actionLink {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #e2c992;
+    text-decoration: none;
+    padding: 4px 9px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.actionLink:hover {
+    background: rgba(201, 169, 110, 0.16);
+}
+
+.typingRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: #18181c;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    font-size: 12px;
+    color: #a1a1aa;
+}
+
+.stopBtn {
+    background: rgba(239, 68, 68, 0.15);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.errorBanner {
+    padding: 8px 11px;
+    border-radius: 9px;
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.retryBtn {
+    background: rgba(255, 255, 255, 0.1);
+    border: none;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.composer {
+    padding: 10px 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: #141418;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.textarea {
+    flex: 1;
+    min-height: 38px;
+    max-height: 108px;
+    resize: none;
+    background: #1d1d22;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    padding: 8px 11px;
+    color: #fafafa;
+    font-size: 13px;
+    font-family: inherit;
+    line-height: 1.4;
+    outline: none;
+}
+
+.textarea:focus {
+    border-color: #c9a96e;
+}
+
+.sendBtn {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    border: none;
+    background: linear-gradient(135deg, #c9a96e 0%, #e2c992 100%);
+    color: #0a0a0b;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.sendBtn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+    .launcherWrap {
+        right: 14px;
+        bottom: 16px;
+    }
+
+    .launcherWrapRaised {
+        bottom: 84px;
+    }
+
+    .launcherLabel {
+        display: none;
+    }
+
+    .launcherBtn {
+        width: 48px;
+        padding: 0;
+        justify-content: center;
+    }
+
+    .panelBackdrop {
+        display: block;
+    }
+
+    .chatPanel {
+        right: 8px;
+        left: 8px;
+        bottom: 10px;
+        width: auto;
+        height: min(82dvh, 640px);
+        max-height: 86dvh;
+    }
+}

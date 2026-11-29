@@ -56,9 +56,12 @@ export function useOverlayHistory({
 }: UseOverlayHistoryOptions) {
     const hasPushedRef = useRef(false);
     const onCloseRef = useRef(onClose);
-    onCloseRef.current = onClose;
     const triggerElementRef = useRef<HTMLElement | null>(null);
     const initialPathnameRef = useRef<string>('');
+
+    useEffect(() => {
+        onCloseRef.current = onClose;
+    }, [onClose]);
 
     useEffect(() => {
         if (typeof window === 'undefined' || !enabled) return;

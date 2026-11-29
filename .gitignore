@@ -55,6 +55,8 @@ next-env.d.ts
 # database backups, dumps, and temporary audit files
 dump/
 backups/
+scratch/
+scratch_tail.txt
 *.dump
 *.sql
 *.csv.bak

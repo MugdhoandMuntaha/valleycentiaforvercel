@@ -6,8 +6,11 @@ export interface IHeroSlide extends Document {
     subtitle: string | null;
     ctaText: string | null;
     ctaLink: string | null;
-    imageUrl: string;
+    imageUrl: string | null;
     mobileImageUrl: string | null;
+    videoUrl: string | null;
+    videoPosterUrl: string | null;
+    mobileVideoUrl: string | null;
     imageAlt: string | null;
     backgroundColor: string | null;
     textColor: string;
@@ -25,8 +28,11 @@ const HeroSlideSchema = new Schema<IHeroSlide>(
         subtitle: { type: String, default: null },
         ctaText: { type: String, default: null },
         ctaLink: { type: String, default: null },
-        imageUrl: { type: String, required: true },
+        imageUrl: { type: String, default: null },
         mobileImageUrl: { type: String, default: null },
+        videoUrl: { type: String, default: null },
+        videoPosterUrl: { type: String, default: null },
+        mobileVideoUrl: { type: String, default: null },
         imageAlt: { type: String, default: null },
         backgroundColor: { type: String, default: null },
         textColor: { type: String, default: '#ffffff' },
@@ -37,6 +43,23 @@ const HeroSlideSchema = new Schema<IHeroSlide>(
     },
     { timestamps: true }
 );
+
+HeroSlideSchema.pre('validate', function () {
+    const normalize = (v: string | null | undefined) => {
+        if (typeof v !== 'string') return null;
+        const trimmed = v.trim();
+        return trimmed.length > 0 ? trimmed : null;
+    };
+    this.imageUrl = normalize(this.imageUrl);
+    this.mobileImageUrl = normalize(this.mobileImageUrl);
+    this.videoUrl = normalize(this.videoUrl);
+    this.videoPosterUrl = normalize(this.videoPosterUrl);
+    this.mobileVideoUrl = normalize(this.mobileVideoUrl);
+
+    if (!this.imageUrl && !this.mobileImageUrl && !this.videoUrl && !this.mobileVideoUrl) {
+        this.invalidate('imageUrl', 'Add an image or a video.');
+    }
+});
 
 HeroSlideSchema.index({ isActive: 1, sortOrder: 1 });
 

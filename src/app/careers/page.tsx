@@ -52,7 +52,7 @@ const jobs: JobListing[] = [
         title: 'Sr. Formulation Chemist',
         department: 'R&D',
         departmentIcon: FlaskConical,
-        location: 'Mumbai, India',
+        location: 'Dhaka, Bangladesh',
         type: 'Full-time',
         experience: '4–7 years',
         description: 'Lead the development of novel hair and skin care formulations across our brand portfolio.',
@@ -74,7 +74,7 @@ const jobs: JobListing[] = [
         title: 'Brand Designer',
         department: 'Design',
         departmentIcon: Palette,
-        location: 'Mumbai, India',
+        location: 'Dhaka, Bangladesh',
         type: 'Full-time',
         experience: '2–4 years',
         description: 'Shape the visual identity of our brands across digital and physical touchpoints.',
@@ -96,7 +96,7 @@ const jobs: JobListing[] = [
         title: 'Growth Marketing Lead',
         department: 'Marketing',
         departmentIcon: Megaphone,
-        location: 'Mumbai / Remote',
+        location: 'Dhaka / Remote',
         type: 'Full-time',
         experience: '5–8 years',
         description: 'Own the full-funnel growth engine — from acquisition and retention to lifecycle marketing.',
@@ -109,7 +109,7 @@ const jobs: JobListing[] = [
         requirements: [
             'MBA or equivalent experience in digital marketing',
             '5+ years in performance marketing for a D2C brand',
-            'Hands-on experience with Meta Ads Manager, Google Ads, and Clevertap/Moengage',
+            'Hands-on experience with Meta Ads Manager, Google Ads, and analytics platforms',
             'Strong analytical skills with SQL and data visualization tools',
         ],
     },
@@ -118,7 +118,7 @@ const jobs: JobListing[] = [
         title: 'Customer Experience Specialist',
         department: 'CX',
         departmentIcon: Headphones,
-        location: 'Mumbai, India',
+        location: 'Dhaka, Bangladesh',
         type: 'Full-time',
         experience: '1–3 years',
         description: 'Be the voice of ValleyCentia — deliver exceptional support and turn customers into advocates.',
@@ -131,7 +131,7 @@ const jobs: JobListing[] = [
         requirements: [
             'Bachelor\'s degree in any field',
             '1+ years of customer support experience, preferably in e-commerce',
-            'Excellent written and verbal communication in English and Hindi',
+            'Excellent written and verbal communication in Bangla and English',
             'Empathetic, patient, and detail-oriented personality',
         ],
     },
@@ -154,7 +154,7 @@ const jobs: JobListing[] = [
             'Strong proficiency in React, TypeScript, and Next.js',
             'Experience with CSS-in-JS, Tailwind, or design system development',
             'Understanding of web performance optimization techniques',
-            'Familiarity with e-commerce platforms (Shopify, Medusa, or similar)',
+            'Familiarity with e-commerce platforms and REST/GraphQL APIs',
         ],
     },
     {
@@ -162,7 +162,7 @@ const jobs: JobListing[] = [
         title: 'Data Analyst',
         department: 'Analytics',
         departmentIcon: BarChart3,
-        location: 'Mumbai / Remote',
+        location: 'Dhaka / Remote',
         type: 'Full-time',
         experience: '2–4 years',
         description: 'Turn data into actionable insights that drive product, marketing, and CX decisions.',
@@ -212,7 +212,7 @@ export default function CareersPage() {
                         pointerEvents: 'none',
                     }}
                 />
-                <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px', position: 'relative' }}>
+                <div className="careers-container" style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px', position: 'relative' }}>
                     <Link
                         href="/"
                         style={{
@@ -312,7 +312,7 @@ export default function CareersPage() {
 
             {/* ═══ Perks ═══ */}
             <section style={{ padding: '64px 0', background: '#ffffff', borderBottom: '1px solid #f0f0e8' }}>
-                <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px' }}>
+                <div className="careers-container" style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px' }}>
                     <p
                         style={{
                             fontFamily: "'Inter', sans-serif",
@@ -338,6 +338,7 @@ export default function CareersPage() {
                         Perks & Benefits
                     </h2>
                     <div
+                        className="careers-perks-grid"
                         style={{
                             display: 'grid',
                             gridTemplateColumns: 'repeat(3, 1fr)',
@@ -393,7 +394,7 @@ export default function CareersPage() {
 
             {/* ═══ Job Listings ═══ */}
             <section id="openings" style={{ padding: '64px 0 80px' }}>
-                <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px' }}>
+                <div className="careers-container" style={{ maxWidth: '1100px', margin: '0 auto', padding: '0 48px' }}>
                     <p
                         style={{
                             fontFamily: "'Inter', sans-serif",
@@ -612,6 +613,7 @@ export default function CareersPage() {
                                             </p>
 
                                             <div
+                                                className="careers-job-details-grid"
                                                 style={{
                                                     display: 'grid',
                                                     gridTemplateColumns: '1fr 1fr',
@@ -816,6 +818,16 @@ export default function CareersPage() {
                     </a>
                 </div>
             </section>
+            <style>{`
+                @media (max-width: 900px) {
+                    .careers-perks-grid { grid-template-columns: repeat(2, 1fr) !important; }
+                }
+                @media (max-width: 768px) {
+                    .careers-container { padding: 0 20px !important; }
+                    .careers-perks-grid { grid-template-columns: 1fr !important; }
+                    .careers-job-details-grid { grid-template-columns: 1fr !important; }
+                }
+            `}</style>
         </div>
     );
 }

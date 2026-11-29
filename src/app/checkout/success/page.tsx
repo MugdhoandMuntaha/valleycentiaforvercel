@@ -4,18 +4,62 @@ import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Package, ArrowRight, Home } from 'lucide-react';
-import { Suspense, useEffect } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useCart } from '@/lib/CartContext';
+import { consumePostPaymentCleanup, clearCheckoutSession } from '@/lib/checkoutSession';
+import { getOrderByOrderNumber } from '@/lib/db/queries';
+import { invalidateRewardsCache } from '@/hooks/useRewards';
+import OrderRewardsBox from '@/components/account/OrderRewardsBox';
 
 function SuccessContent() {
     const params = useSearchParams();
     const orderNumber = params.get('order') || '';
-    const { clearCart } = useCart();
+    const { clearCart, removeItemsFromCart, isCartReady } = useCart();
+    const cleanedRef = useRef(false);
+    const [eligibleAmount, setEligibleAmount] = useState<number>(0);
 
-    // Clear the cart on successful payment
+    // Clear only purchased cart items (leaving Buy Now & unselected cart items intact)
     useEffect(() => {
-        clearCart();
-    }, [clearCart]);
+        if (!isCartReady || cleanedRef.current) return;
+        cleanedRef.current = true;
+        const cleanup = consumePostPaymentCleanup();
+        clearCheckoutSession();
+        try {
+            sessionStorage.removeItem('checkout_coupon');
+        } catch {
+            // ignore storage errors
+        }
+
+        if (typeof cleanup?.eligibleAmount === 'number' && cleanup.eligibleAmount > 0) {
+            setEligibleAmount(cleanup.eligibleAmount);
+        }
+
+        if (cleanup?.mode === 'buy_now') {
+            // Direct single-item Buy Now must leave existing cart items untouched
+        } else if (cleanup && cleanup.purchasedCartKeys.length > 0) {
+            removeItemsFromCart(cleanup.purchasedCartKeys);
+        } else {
+            clearCart();
+        }
+        invalidateRewardsCache();
+    }, [isCartReady, clearCart, removeItemsFromCart]);
+
+    useEffect(() => {
+        if (!orderNumber) return;
+        let cancelled = false;
+        getOrderByOrderNumber(orderNumber)
+            .then((order) => {
+                if (cancelled || !order) return;
+                const amount = Math.max(0, Number(order.subtotal || 0) - Number(order.discount_amount || 0));
+                if (amount > 0) {
+                    setEligibleAmount(amount);
+                }
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [orderNumber]);
 
     return (
         <div style={{ minHeight: '80vh', background: '#f8f8f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Inter', sans-serif" }}>
@@ -48,18 +92,24 @@ function SuccessContent() {
                 {orderNumber && (
                     <div style={{
                         background: '#fff', border: '1px solid #f0f0f0', borderRadius: 12,
-                        padding: '16px 24px', marginBottom: 24, display: 'inline-block',
+                        padding: '16px 24px', marginBottom: 20, display: 'inline-block',
                     }}>
                         <div style={{ fontSize: 11, fontWeight: 600, color: '#999', textTransform: 'uppercase', letterSpacing: 1 }}>Order Number</div>
                         <div style={{ fontSize: 20, fontWeight: 800, color: '#1a1a1a', fontFamily: "'Outfit', sans-serif", marginTop: 4 }}>{orderNumber}</div>
                     </div>
                 )}
 
+                {eligibleAmount > 0 && (
+                    <div style={{ textAlign: 'left', marginBottom: 24 }}>
+                        <OrderRewardsBox eligibleAmount={eligibleAmount} isDelivered={false} />
+                    </div>
+                )}
+
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center' }}>
                     <Link href="/" style={{
                         display: 'inline-flex', alignItems: 'center', gap: 8,
-                        padding: '13px 32px', background: 'linear-gradient(135deg, #f5c518, #e6b800)',
-                        color: '#1a1a1a', borderRadius: 28, fontSize: 14, fontWeight: 700,
+                        padding: '13px 32px', background: '#1a1a1a',
+                        color: '#ffffff', borderRadius: 28, fontSize: 14, fontWeight: 700,
                         textDecoration: 'none', fontFamily: "'Inter', sans-serif",
                     }}>
                         <Package size={16} /> Continue Shopping <ArrowRight size={14} />

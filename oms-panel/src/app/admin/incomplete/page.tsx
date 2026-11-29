@@ -15,14 +15,19 @@ export default function IncompleteCartsPage() {
     const [expandedCartId, setExpandedCartId] = useState<string | null>(null);
     const [sortBy, setSortBy] = useState<'date' | 'value'>('date');
     const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+    const [error, setError] = useState<string | null>(null);
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     const loadData = async () => {
         setLoading(true);
+        setError(null);
         try {
             const data = await getIncompleteCarts();
             setCarts(data);
+            setNowMs(Date.now());
         } catch (err) {
             console.error('Error loading incomplete carts data:', err);
+            setError(err instanceof Error ? err.message : 'Failed to load incomplete carts');
         } finally {
             setLoading(false);
         }
@@ -67,7 +72,7 @@ export default function IncompleteCartsPage() {
     };
 
     const getRelativeTime = (isoString: string) => {
-        const diff = Date.now() - new Date(isoString).getTime();
+        const diff = Math.max(0, nowMs - new Date(isoString).getTime());
         const mins = Math.floor(diff / 60000);
         const hours = Math.floor(mins / 60);
         const days = Math.floor(hours / 24);
@@ -98,12 +103,32 @@ export default function IncompleteCartsPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
                 <div>
                     <h1 style={{ fontSize: 28, fontWeight: 800, fontFamily: "'Outfit', sans-serif", marginBottom: 4 }}>Incomplete Carts</h1>
-                    <p style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>Track items added to cart by logged-in customers who haven't ordered yet</p>
+                    <p style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>Track items added to cart by logged-in customers who haven&apos;t ordered yet</p>
                 </div>
                 <button onClick={loadData} style={refreshButtonStyle}>
                     <RefreshCw size={14} /> Refresh
                 </button>
             </div>
+
+            {error && (
+                <div style={{
+                    padding: '12px 16px',
+                    borderRadius: 'var(--radius-md)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: '#ef4444',
+                    fontSize: 13,
+                    marginBottom: 20,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                }}>
+                    <span>{error}</span>
+                    <button onClick={loadData} style={{ background: 'none', border: 'none', color: '#ef4444', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}>
+                        Retry
+                    </button>
+                </div>
+            )}
 
             {/* Stats Block */}
             <div style={{

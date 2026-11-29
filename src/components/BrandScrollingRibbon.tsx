@@ -26,7 +26,7 @@ const DEFAULT_BRANDS: BrandRibbonItem[] = [
     { id: '6', name: 'Minimalist', slug: 'minimalist', accent_color: '#1a1a1a' },
 ];
 
-function RectangularBrandLogo({ brand }: { brand: BrandRibbonItem }) {
+function RectangularBrandLogo({ brand, onImageLoad }: { brand: BrandRibbonItem; onImageLoad?: () => void }) {
     const [imgError, setImgError] = useState(false);
     const rawLogo = brand.logo_url || brand.logoUrl;
     const hasValidImage = Boolean(rawLogo && rawLogo !== '/no-image.svg' && !imgError);
@@ -39,7 +39,11 @@ function RectangularBrandLogo({ brand }: { brand: BrandRibbonItem }) {
                     alt={`${brand.name} logo`}
                     className="brand-rect-logo-image"
                     draggable={false}
-                    onError={() => setImgError(true)}
+                    onLoad={onImageLoad}
+                    onError={() => {
+                        setImgError(true);
+                        onImageLoad?.();
+                    }}
                 />
             ) : (
                 <div className="brand-rect-fallback">
@@ -68,36 +72,43 @@ export default function BrandScrollingRibbon({ brands }: BrandScrollingRibbonPro
     const animFrameRef = useRef<number | null>(null);
     const wheelTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-    // Measure group width & set initial centered buffer
-    useEffect(() => {
-        const measure = () => {
-            if (groupRef.current && viewportRef.current) {
-                const gw = groupRef.current.offsetWidth;
-                if (gw > 0 && gw !== groupWidthRef.current) {
-                    groupWidthRef.current = gw;
-                    // If at 0 (initial uninitialized state), center into group 1
-                    if (viewportRef.current.scrollLeft === 0) {
-                        viewportRef.current.scrollLeft = gw;
-                        posRef.current = gw;
-                    }
+    const measureGroupWidth = useCallback(() => {
+        if (groupRef.current && viewportRef.current) {
+            const gw = groupRef.current.offsetWidth;
+            if (gw > 0 && gw !== groupWidthRef.current) {
+                const prevGw = groupWidthRef.current;
+                groupWidthRef.current = gw;
+                // If at 0 (initial uninitialized state), center into group 1
+                if (viewportRef.current.scrollLeft === 0 || prevGw === 0) {
+                    viewportRef.current.scrollLeft = gw;
+                    posRef.current = gw;
+                } else {
+                    // Scale current scroll offset proportionally and keep within [gw, gw * 2)
+                    const progressInGroup = ((posRef.current - prevGw) % prevGw + prevGw) % prevGw;
+                    const nextPos = gw + (progressInGroup / prevGw) * gw;
+                    posRef.current = nextPos;
+                    viewportRef.current.scrollLeft = nextPos;
                 }
             }
-        };
+        }
+    }, []);
 
-        measure();
+    // Measure group width & set initial centered buffer
+    useEffect(() => {
+        measureGroupWidth();
 
         let ro: ResizeObserver | null = null;
         if (typeof ResizeObserver !== 'undefined' && groupRef.current) {
-            ro = new ResizeObserver(measure);
+            ro = new ResizeObserver(measureGroupWidth);
             ro.observe(groupRef.current);
         }
 
-        window.addEventListener('resize', measure);
+        window.addEventListener('resize', measureGroupWidth);
         return () => {
             if (ro) ro.disconnect();
-            window.removeEventListener('resize', measure);
+            window.removeEventListener('resize', measureGroupWidth);
         };
-    }, []);
+    }, [measureGroupWidth, brands]);
 
     // 60/120fps hardware-synced requestAnimationFrame loop for auto-scrolling
     useEffect(() => {
@@ -244,7 +255,7 @@ export default function BrandScrollingRibbon({ brands }: BrandScrollingRibbonPro
     const rawList = brands && brands.length > 0 ? brands : DEFAULT_BRANDS;
 
     // Ensure we have enough items in one group to comfortably exceed 4K ultra-wide viewport widths
-    const repeatTimes = Math.max(3, Math.ceil(14 / rawList.length));
+    const repeatTimes = Math.max(3, Math.ceil(16 / rawList.length));
     const listForGroup: BrandRibbonItem[] = [];
     for (let i = 0; i < repeatTimes; i++) {
         listForGroup.push(...rawList);
@@ -279,7 +290,7 @@ export default function BrandScrollingRibbon({ brands }: BrandScrollingRibbonPro
                                 title={`Shop ${brand.name}`}
                                 aria-label={brand.name}
                             >
-                                <RectangularBrandLogo brand={brand} />
+                                <RectangularBrandLogo brand={brand} onImageLoad={measureGroupWidth} />
                             </Link>
                         ))}
                     </div>

@@ -61,10 +61,12 @@ export default function AdminVisibleChangesPage() {
             ]);
             setItems(data);
             setProducts(prodRes);
-        } catch (err) {
+        } catch (err: any) {
             console.error("Failed to load visible changes data", err);
+            alert('Error loading visible changes: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     }
 
     const filtered = useMemo(() => {
@@ -123,10 +125,16 @@ export default function AdminVisibleChangesPage() {
     async function handleDelete() {
         if (!deleteTarget) return;
         setDeleting(true);
-        const { error } = await deleteVisibleChange(deleteTarget.id);
-        if (error) { alert('Error: ' + error); }
-        else { setItems(prev => prev.filter(i => i.id !== deleteTarget.id)); }
-        setDeleting(false); setDeleteTarget(null);
+        try {
+            const { error } = await deleteVisibleChange(deleteTarget.id);
+            if (error) { alert('Error: ' + error); }
+            else { setItems(prev => prev.filter(i => i.id !== deleteTarget.id)); }
+        } catch (err: any) {
+            alert('Error: ' + (err?.message || 'Unknown error'));
+        } finally {
+            setDeleting(false);
+            setDeleteTarget(null);
+        }
     }
 
     function setField<K extends keyof VisibleChangeFormData>(key: K, value: VisibleChangeFormData[K]) {
@@ -349,6 +357,7 @@ export default function AdminVisibleChangesPage() {
                                                     alert(err.message || 'Upload failed');
                                                 } finally {
                                                     setUploadingBeforeImage(false);
+                                                    e.target.value = '';
                                                 }
                                             }}
                                         />
@@ -405,6 +414,7 @@ export default function AdminVisibleChangesPage() {
                                                     alert(err.message || 'Upload failed');
                                                 } finally {
                                                     setUploadingAfterImage(false);
+                                                    e.target.value = '';
                                                 }
                                             }}
                                         />
@@ -492,6 +502,7 @@ export default function AdminVisibleChangesPage() {
                     </div>
                 </div>
             )}
+            <style>{`@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
         </div>
     );
 }

@@ -92,6 +92,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         };
     }, [user, profileOverrides]);
 
+    const fetchStoredProfile = useCallback(async () => {
+        if (!userId) {
+            setProfileOverrides({});
+            return;
+        }
+        try {
+            const res = await fetch('/api/auth/profile');
+            if (!res.ok) return;
+            const data = await res.json();
+            const p = data?.profile;
+            if (!p) return;
+            const normalizedDob = p.date_of_birth
+                ? String(p.date_of_birth).slice(0, 10)
+                : null;
+            setProfileOverrides({
+                full_name: p.full_name ?? undefined,
+                display_name: p.display_name ?? undefined,
+                phone: p.phone ?? undefined,
+                avatar_url: p.avatar_url ?? undefined,
+                date_of_birth: normalizedDob ?? undefined,
+                gender: p.gender ?? undefined,
+            });
+        } catch {
+            // Non-fatal profile hydration fallback
+        }
+    }, [userId]);
+
+    React.useEffect(() => {
+        if (!userId) {
+            setProfileOverrides({});
+            return;
+        }
+        void fetchStoredProfile();
+    }, [userId, fetchStoredProfile]);
+
     // Automatically sync Clerk user with MongoDB upon login or session load
     React.useEffect(() => {
         if (!userId || !clerkUser) return;
@@ -147,6 +182,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const signOutFn = useCallback(async () => {
         setProfileOverrides({});
+        if (typeof window !== 'undefined') {
+            try {
+                localStorage.removeItem('valleycentia-cart');
+                localStorage.removeItem('valleycentia-guest-cart');
+                localStorage.removeItem('valleycentia-pending-cart-intent');
+            } catch {
+                // ignore storage errors
+            }
+        }
         await clerkSignOut({ redirectUrl: '/' });
     }, [clerkSignOut]);
 
@@ -176,11 +220,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [user]);
 
     const refreshProfile = useCallback(async () => {
-        // Clerk automatically handles user data refresh
         if (clerkUser) {
             await clerkUser.reload();
         }
-    }, [clerkUser]);
+        await fetchStoredProfile();
+    }, [clerkUser, fetchStoredProfile]);
 
     return (
         <AuthContext.Provider value={{

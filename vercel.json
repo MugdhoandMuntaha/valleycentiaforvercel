@@ -68,6 +68,90 @@
       }
     },
     {
+      "source": "/admin/couriers",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/couriers/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/cost-calculator",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/cost-calculator/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/guard",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/guard/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/social-orders",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/social-orders/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/settings/notifications",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/admin/settings/notifications/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/api/webhooks/social/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/api/webhooks/courier/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/api/admin/orders/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
+      "source": "/api/cron/(.*)",
+      "destination": {
+        "service": "oms-panel"
+      }
+    },
+    {
       "source": "/admin/(.*)",
       "destination": {
         "service": "admin-panel"

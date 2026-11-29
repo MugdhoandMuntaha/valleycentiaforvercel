@@ -8,7 +8,6 @@ import { Star, ArrowLeft, Filter, Check } from 'lucide-react';
 import { useCart } from '@/lib/CartContext';
 import { getProductCards, getHomepageSections } from '@/lib/db/queries';
 import type { ProductCard as DbProductCard, HomepageSectionData } from '@/lib/db/queries';
-import { bestSellerProducts, newLaunchProducts, powerCareDuoProducts } from '@/data/homeSections';
 import type { SectionProduct } from '@/data/homeSections';
 import ProductCard from '@/components/ProductCard';
 
@@ -16,6 +15,7 @@ import ProductCard from '@/components/ProductCard';
 interface TaggedProduct extends SectionProduct {
     brand: string;
     productType: string;
+    categoryName?: string | null;
     concerns: string[];
 }
 
@@ -26,12 +26,15 @@ function supabaseToTagged(p: DbProductCard): TaggedProduct {
     const badgeText = primaryBadge ? (primaryBadge.label || primaryBadge.badge).replace(/_/g, ' ').toUpperCase() : undefined;
     const formatReviewCount = (count: number) => count >= 1000 ? `${(count / 1000).toFixed(1)}K` : String(count);
 
+    const subtitle = (p.subtitle || p.short_description || '') as string;
+
     return {
         id: p.id,
         slug: p.slug,
         image: p.primary_image_url || '/no-image.svg',
         title: p.name,
-        description: p.short_description || '',
+        subtitle,
+        description: subtitle,
         price: Math.ceil(Number(p.base_price)),
         originalPrice: p.compare_at_price ? Math.ceil(Number(p.compare_at_price)) : undefined,
         discountPercent: p.discount_percent ? Number(p.discount_percent) : undefined,
@@ -39,10 +42,13 @@ function supabaseToTagged(p: DbProductCard): TaggedProduct {
         reviewCount: formatReviewCount(Number(p.review_count) || 0),
         badge: badgeText,
         badgeColor: primaryBadge?.color || undefined,
-        brand: p.brand_slug || 'bare-anatomy',
+        brand: p.brand_slug || '',
         productType: p.category_slug || 'other',
+        categoryName: p.category_name || null,
         concerns: p.concerns || [],
         inStock: p.in_stock !== undefined ? p.in_stock : true,
+        stockQuantity: p.stock_quantity !== undefined ? Number(p.stock_quantity) : undefined,
+        sizes: p.sizes || null,
         couponCode: p.coupon_code || undefined,
         couponPrice: p.coupon_price ? Math.ceil(Number(p.coupon_price)) : undefined,
     };
@@ -94,7 +100,9 @@ const concernLabels: Record<string, string> = {
 
 const typeLabels: Record<string, string> = {
     'hair-care': 'Hair Care',
+    'face-care': 'Face Care',
     'skin-care': 'Skin Care',
+    'body-care': 'Body Care',
     'sun-care': 'Sun Care',
     'shampoo': 'Shampoo',
     'conditioner': 'Conditioner',
@@ -106,6 +114,7 @@ const typeLabels: Record<string, string> = {
     'serum': 'Serum',
     'toner': 'Toner',
     'face-mask': 'Face Mask',
+    'body-wash': 'Body Wash',
     'sunscreen': 'Sunscreen',
     'after-sun': 'After Sun',
     'spf-moisturizer': 'SPF Moisturizer',
@@ -114,6 +123,8 @@ const typeLabels: Record<string, string> = {
 };
 
 const sortLabels: Record<string, string> = {
+    'new': 'New Arrivals',
+    'newest': 'New Arrivals',
     'top-rated': 'Top Rated',
     'popular': 'Most Popular',
     'trending': 'Trending Now',
@@ -122,6 +133,7 @@ const sortLabels: Record<string, string> = {
 
 const hairCareTypes = ['shampoo', 'conditioner', 'hair-oil', 'hair-serum', 'hair-mask'];
 const skinCareTypes = ['face-wash', 'moisturizer', 'serum', 'toner', 'face-mask'];
+const bodyCareTypes = ['body-wash', 'roll-on'];
 const sunCareTypes = ['sunscreen', 'after-sun', 'spf-moisturizer', 'lip-spf'];
 
 /* ─── Helper: filter + sort ─── */
@@ -134,10 +146,12 @@ function resolveProducts(
         concern?: string;
         type?: string;
         sort?: string;
+        deal?: string;
+        q?: string;
     },
     sections: HomepageSectionData[] = []
 ): { label: string; subtitle: string; products: TaggedProduct[]; activeFilter: string } {
-    const { section, category, brand, concern, type, sort } = params;
+    const { section, category, brand, concern, type, sort, deal, q } = params;
 
     const targetSectionKey = (section || category || '').trim();
     const normalizedTarget = targetSectionKey.toLowerCase().replace(/_/g, '-');
@@ -187,14 +201,40 @@ function resolveProducts(
             }
 
             if (normalizedTarget === 'best-sellers') {
-                const filtered = allProducts.filter((p) => (p.badge || '').toLowerCase().includes('best seller'));
-                products = filtered.length > 0 ? filtered : (bestSellerProducts as unknown as TaggedProduct[]);
+                products = allProducts.filter((p) => (p.badge || '').toLowerCase().includes('best seller'));
             } else if (normalizedTarget === 'new-launches') {
-                const filtered = allProducts.filter((p) => (p.badge || '').toLowerCase().includes('new launch'));
-                products = filtered.length > 0 ? filtered : (newLaunchProducts as unknown as TaggedProduct[]);
+                products = allProducts.filter((p) => (p.badge || '').toLowerCase().includes('new launch'));
             } else if (normalizedTarget === 'power-care-duos') {
-                const filtered = allProducts.filter((p) => p.title.toLowerCase().includes('duo'));
-                products = filtered.length > 0 ? filtered : (powerCareDuoProducts as unknown as TaggedProduct[]);
+                products = allProducts.filter((p) => p.title.toLowerCase().includes('duo'));
+            } else {
+                // Category slug/name filtering (from PDP breadcrumbs, AdBannerGrid, sitemap, etc.)
+                if (normalizedTarget === 'hair-care') {
+                    products = allProducts.filter((p) => hairCareTypes.includes(p.productType) || p.productType === 'hair-care');
+                } else if (normalizedTarget === 'skin-care' || normalizedTarget === 'face-care') {
+                    products = allProducts.filter((p) => skinCareTypes.includes(p.productType) || p.productType === 'skin-care' || p.productType === 'face-care');
+                } else if (normalizedTarget === 'body-care') {
+                    products = allProducts.filter((p) => bodyCareTypes.includes(p.productType) || p.productType === 'body-care');
+                } else if (normalizedTarget === 'sun-care') {
+                    products = allProducts.filter((p) => sunCareTypes.includes(p.productType) || p.productType === 'sun-care');
+                } else {
+                    const lowerRaw = targetSectionKey.toLowerCase();
+                    products = allProducts.filter((p) => {
+                        const slug = (p.productType || '').toLowerCase();
+                        const catName = (p.categoryName || '').toLowerCase();
+                        return slug === normalizedTarget || slug === lowerRaw || catName === lowerRaw;
+                    });
+                }
+
+                const matchedSample = products[0];
+                const friendlyLabel =
+                    typeLabels[normalizedTarget] ||
+                    matchedSample?.categoryName ||
+                    targetSectionKey
+                        .replace(/[-_]+/g, ' ')
+                        .replace(/\b\w/g, (ch) => ch.toUpperCase());
+                label = friendlyLabel;
+                subtitle = `Browse our ${friendlyLabel.toLowerCase()} collection`;
+                activeFilter = friendlyLabel;
             }
         }
     }
@@ -218,15 +258,21 @@ function resolveProducts(
     // Type filter (specific type or broad category)
     if (type) {
         if (type === 'hair-care') {
-            products = products.filter((p) => hairCareTypes.includes(p.productType));
+            products = products.filter((p) => hairCareTypes.includes(p.productType) || p.productType === 'hair-care');
             label = 'Hair Care';
             subtitle = 'Everything your hair needs';
-        } else if (type === 'skin-care') {
-            products = products.filter((p) => skinCareTypes.includes(p.productType));
-            label = 'Skin Care';
+        } else if (type === 'face-care' || type === 'skin-care') {
+            products = products.filter(
+                (p) => skinCareTypes.includes(p.productType) || p.productType === 'face-care' || p.productType === 'skin-care'
+            );
+            label = type === 'face-care' ? 'Face Care' : 'Skin Care';
             subtitle = 'Glow from within';
+        } else if (type === 'body-care') {
+            products = products.filter((p) => bodyCareTypes.includes(p.productType) || p.productType === 'body-care');
+            label = 'Body Care';
+            subtitle = 'Nourishing care from head to toe';
         } else if (type === 'sun-care') {
-            products = products.filter((p) => sunCareTypes.includes(p.productType));
+            products = products.filter((p) => sunCareTypes.includes(p.productType) || p.productType === 'sun-care');
             label = 'Sun Care';
             subtitle = 'Shield your skin every day';
         } else {
@@ -237,12 +283,56 @@ function resolveProducts(
         activeFilter = label;
     }
 
+    // Deal / Offers filter
+    if (deal) {
+        products = products.filter(
+            (p) =>
+                (p.discountPercent && p.discountPercent > 0) ||
+                (p.originalPrice && p.originalPrice > p.price) ||
+                Boolean(p.couponCode)
+        );
+        label = 'Special Offers';
+        subtitle = 'Exclusive deals and limited-time savings';
+        activeFilter = label;
+    }
+
+    // Search query filter
+    if (q) {
+        const lowerQ = q.toLowerCase().trim();
+        products = products.filter((p) => {
+            const haystack = [
+                p.title,
+                p.subtitle,
+                p.description,
+                p.brand,
+                p.productType,
+                typeLabels[p.productType] || '',
+                ...(p.concerns || []),
+            ]
+                .filter(Boolean)
+                .join(' ')
+                .toLowerCase();
+            return haystack.includes(lowerQ);
+        });
+        label = `Search: "${q}"`;
+        subtitle = `Showing results for "${q}"`;
+        activeFilter = `"${q}"`;
+    }
+
     // Sort
     if (sort) {
         label = sortLabels[sort] || 'All Products';
         subtitle = `Curated selection — ${label.toLowerCase()}`;
         activeFilter = label;
         switch (sort) {
+            case 'new':
+            case 'newest':
+                products.sort((a, b) => {
+                    const aNew = (a.badge || '').toLowerCase().includes('new') ? 1 : 0;
+                    const bNew = (b.badge || '').toLowerCase().includes('new') ? 1 : 0;
+                    return bNew - aNew;
+                });
+                break;
             case 'top-rated':
                 products.sort((a, b) => b.rating - a.rating);
                 break;
@@ -284,8 +374,12 @@ function getQuickFilters(params: {
         hairCareTypes.forEach((t) =>
             filters.push({ label: typeLabels[t], href: `/shop?type=${t}`, active: false })
         );
-    } else if (params.type === 'skin-care') {
+    } else if (params.type === 'skin-care' || params.type === 'face-care') {
         skinCareTypes.forEach((t) =>
+            filters.push({ label: typeLabels[t], href: `/shop?type=${t}`, active: false })
+        );
+    } else if (params.type === 'body-care') {
+        bodyCareTypes.forEach((t) =>
             filters.push({ label: typeLabels[t], href: `/shop?type=${t}`, active: false })
         );
     } else if (params.type === 'sun-care') {
@@ -295,11 +389,12 @@ function getQuickFilters(params: {
     }
 
     // If viewing a specific sub-type, highlight it and show siblings
-    if (params.type && !['hair-care', 'skin-care', 'sun-care'].includes(params.type)) {
+    if (params.type && !['hair-care', 'face-care', 'skin-care', 'body-care', 'sun-care'].includes(params.type)) {
         let siblings: string[] = [];
         let parent = '';
         if (hairCareTypes.includes(params.type)) { siblings = hairCareTypes; parent = 'hair-care'; }
-        if (skinCareTypes.includes(params.type)) { siblings = skinCareTypes; parent = 'skin-care'; }
+        if (skinCareTypes.includes(params.type)) { siblings = skinCareTypes; parent = 'face-care'; }
+        if (bodyCareTypes.includes(params.type)) { siblings = bodyCareTypes; parent = 'body-care'; }
         if (sunCareTypes.includes(params.type)) { siblings = sunCareTypes; parent = 'sun-care'; }
         if (siblings.length > 0) {
             return [
@@ -336,6 +431,8 @@ function ShopContent() {
     const concern = searchParams.get('concern') || '';
     const type = searchParams.get('type') || '';
     const sort = searchParams.get('sort') || '';
+    const deal = searchParams.get('deal') || searchParams.get('sale') || '';
+    const q = (searchParams.get('q') || searchParams.get('search') || '').trim();
     const { addToCart } = useCart();
 
     const [allProducts, setAllProducts] = useState<TaggedProduct[]>([]);
@@ -365,8 +462,10 @@ function ShopContent() {
             concern: concern || undefined,
             type: type || undefined,
             sort: sort || undefined,
+            deal: deal || undefined,
+            q: q || undefined,
         }),
-        [section, category, brand, concern, type, sort]
+        [section, category, brand, concern, type, sort, deal, q]
     );
 
     const { label, subtitle, products, activeFilter } = useMemo(
@@ -377,7 +476,7 @@ function ShopContent() {
     const quickFilters = useMemo(() => getQuickFilters(filterParams), [filterParams]);
 
     const activeSectionKey = (section || category || '').toLowerCase().replace(/_/g, '-');
-    const hasActiveFilter = !!(activeSectionKey || brand || concern || type || sort);
+    const hasActiveFilter = !!(activeSectionKey || brand || concern || type || sort || deal || q);
 
     const categoryPills = useMemo(() => {
         const productSections = sections.filter(
@@ -433,22 +532,17 @@ function ShopContent() {
                 >
                     <Link
                         href="/"
+                        className="shop-back-home"
+                        aria-label="Back to Home"
                         style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: '6px',
-                            color: '#aaa',
                             fontFamily: "'Inter', sans-serif",
                             fontSize: '13px',
                             textDecoration: 'none',
                             marginBottom: '16px',
-                            transition: 'color 0.2s',
-                        }}
-                        onMouseEnter={(e) => {
-                            e.currentTarget.style.color = '#fff';
-                        }}
-                        onMouseLeave={(e) => {
-                            e.currentTarget.style.color = '#aaa';
+                            transition: 'color 0.2s, opacity 0.2s',
                         }}
                     >
                         <ArrowLeft size={16} />
@@ -456,6 +550,7 @@ function ShopContent() {
                     </Link>
 
                     <h1
+                        className="shop-header-title"
                         style={{
                             fontFamily: "'Outfit', sans-serif",
                             fontSize: '36px',
@@ -468,6 +563,7 @@ function ShopContent() {
                         {label}
                     </h1>
                     <p
+                        className="shop-header-subtitle"
                         style={{
                             fontFamily: "'Inter', sans-serif",
                             fontSize: '16px',
@@ -490,6 +586,7 @@ function ShopContent() {
                 }}
             >
                 <div
+                    className="shop-filters-row"
                     style={{
                         display: 'flex',
                         gap: '10px',
@@ -500,6 +597,8 @@ function ShopContent() {
                     {/* Show "All Products" pill always */}
                     <Link
                         href="/shop"
+                        className="shop-filter-pill"
+                        aria-current={!hasActiveFilter ? 'page' : undefined}
                         style={{
                             fontFamily: "'Inter', sans-serif",
                             fontSize: '13px',
@@ -524,6 +623,8 @@ function ShopContent() {
                             <Link
                                 key={pill.key}
                                 href={pill.href}
+                                className="shop-filter-pill"
+                                aria-current={pill.active ? 'page' : undefined}
                                 style={{
                                     fontFamily: "'Inter', sans-serif",
                                     fontSize: '13px',
@@ -558,6 +659,8 @@ function ShopContent() {
                                 <Link
                                     key={f.href}
                                     href={f.href}
+                                    className="shop-filter-pill"
+                                    aria-current={f.active ? 'page' : undefined}
                                     style={{
                                         fontFamily: "'Inter', sans-serif",
                                         fontSize: '13px',
@@ -582,6 +685,7 @@ function ShopContent() {
                     {/* Active filter badge */}
                     {activeFilter && (
                         <div
+                            className="shop-active-filter-badge"
                             style={{
                                 marginLeft: 'auto',
                                 display: 'flex',
@@ -592,8 +696,10 @@ function ShopContent() {
                                 color: '#888',
                             }}
                         >
-                            <Filter size={14} />
-                            Filtered: <strong style={{ color: '#333' }}>{activeFilter}</strong>
+                            <Filter size={14} aria-hidden="true" />
+                            <span>
+                                Filtered: <strong style={{ color: '#333' }}>{activeFilter}</strong>
+                            </span>
                         </div>
                     )}
                 </div>

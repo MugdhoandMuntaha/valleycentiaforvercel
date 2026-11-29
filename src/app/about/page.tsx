@@ -1,7 +1,5 @@
 'use client';
 
-export const dynamic = 'force-dynamic';
-
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -22,13 +20,13 @@ export default function AboutPage() {
         name: "Muntaha Shah",
         title: "Co-Founder & CEO",
         bio: "Muntaha co-founded ValleyCentia with a vision to build a clean beauty powerhouse. Believing that science and natural goodness should go hand in hand, she spearheaded the product formulation and brand identity of Bare Anatomy, Chemist at Play, and Sun Scoop. With over a decade of experience in cosmetic science and brand incubation, Muntaha leads the overall corporate strategy, formulation R&D, and brand growth.",
-        image: "/founder_1.png"
+        image: "/no-image.svg"
     });
     const [founder2, setFounder2] = useState({
         name: "Shah Md Al Junaid",
         title: "Co-Founder & COO",
         bio: "Junaid is the operational brain behind ValleyCentia. With a background in operations and supply chain management, Junaid built our direct-to-consumer infrastructure, ensuring that freshness and premium quality reach customers with absolute speed and safety. Under Junaid's leadership, ValleyCentia has built custom state-of-the-art warehouses, automated inventory intelligence, and sustainable manufacturing practices.",
-        image: "/founder_2.png"
+        image: "/no-image.svg"
     });
     const [weAccept, setWeAccept] = useState({
         image: "",
@@ -49,9 +47,9 @@ export default function AboutPage() {
                 }
             } catch (e) {
                 console.error("Failed to load about content", e);
+            } finally {
+                setLoaded(true);
             }
-            setLoaded(false);
-            setTimeout(() => setLoaded(true), 400);
         }
         load();
     }, []);
@@ -74,8 +72,8 @@ export default function AboutPage() {
             
             {/* 1. Hero Section */}
             <section className="about-hero" style={{
-                background: hero.bgImage 
-                    ? `linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.65)), url(${hero.bgImage})` 
+                background: hero.bgImage
+                    ? `linear-gradient(rgba(0, 0, 0, 0.55), rgba(0, 0, 0, 0.65)), url("${hero.bgImage.replace(/"/g, '\\"')}")`
                     : 'linear-gradient(135deg, #0a0a0b 0%, #1a1a1a 50%, #1f1a12 100%)',
                 backgroundSize: 'cover',
                 backgroundPosition: 'center',
@@ -182,7 +180,7 @@ export default function AboutPage() {
                         maxWidth: '100%',
                     }}>
                         <Image
-                            src={founder1.image || "/founder_1.png"}
+                            src={founder1.image && founder1.image !== '/founder_1.png' ? founder1.image : '/no-image.svg'}
                             alt={founder1.name}
                             fill
                             sizes="260px"
@@ -275,7 +273,7 @@ export default function AboutPage() {
                         maxWidth: '100%',
                     }}>
                         <Image
-                            src={founder2.image || "/founder_2.png"}
+                            src={founder2.image && founder2.image !== '/founder_2.png' ? founder2.image : '/no-image.svg'}
                             alt={founder2.name}
                             fill
                             sizes="260px"

@@ -3,6 +3,19 @@ import { revalidateTag, revalidatePath } from 'next/cache.js';
 import crypto from 'crypto';
 import { checkRateLimit } from '../../../lib/rateLimit.ts';
 
+const TAG_TO_PATHS: Record<string, string[]> = {
+  'promo-banners': ['/', '/api/promo-banners'],
+  navigation: ['/', '/api/navigation'],
+  categories: ['/', '/shop', '/api/navigation'],
+  hero: ['/'],
+  brands: ['/'],
+  sections: ['/'],
+  'visible-changes': ['/'],
+  products: ['/', '/shop'],
+  about: ['/about', '/about-us'],
+  'site-settings': ['/', '/cart', '/checkout', '/terms', '/privacy', '/returns', '/shipping'],
+};
+
 /**
  * Constant-time string comparison to prevent timing attacks
  */
@@ -71,12 +84,15 @@ export async function POST(req: NextRequest) {
     }
 
     // 4. Invalidation execution
-    const revalidateTagFn = revalidateTag as unknown as (tag: string, profile?: string) => void;
+    const revalidateTagFn = revalidateTag as unknown as (tag: string, profile?: string | { expire?: number }) => void;
     const revalidatedTags: string[] = [];
+    const autoPaths = new Set<string>();
+    let revalidateRootLayout = false;
+
     for (const tag of tags) {
       const cleanTag = tag.trim();
       try {
-        revalidateTagFn(cleanTag, 'max');
+        revalidateTagFn(cleanTag, { expire: 0 });
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : '';
         if (!msg.includes('static generation store missing')) {
@@ -84,20 +100,44 @@ export async function POST(req: NextRequest) {
         }
       }
       revalidatedTags.push(cleanTag);
+
+      const mapped = TAG_TO_PATHS[cleanTag];
+      if (mapped) {
+        for (const p of mapped) autoPaths.add(p);
+      }
+      if (cleanTag === 'site-settings') {
+        revalidateRootLayout = true;
+      }
+      if (cleanTag.startsWith('product:')) {
+        const slug = cleanTag.slice('product:'.length).trim();
+        if (slug) autoPaths.add(`/product/${slug}`);
+      }
     }
 
     const revalidatedPaths: string[] = [];
-    for (const p of paths) {
-      const cleanPath = p.trim();
+    const safeRevalidatePath = (targetPath: string, type?: 'page' | 'layout') => {
       try {
-        revalidatePath(cleanPath);
+        revalidatePath(targetPath, type);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : '';
         if (!msg.includes('static generation store missing')) {
           throw err;
         }
       }
+    };
+
+    for (const p of paths) {
+      const cleanPath = p.trim();
+      safeRevalidatePath(cleanPath);
       revalidatedPaths.push(cleanPath);
+      autoPaths.delete(cleanPath);
+    }
+
+    for (const autoPath of autoPaths) {
+      safeRevalidatePath(autoPath);
+    }
+    if (revalidateRootLayout) {
+      safeRevalidatePath('/', 'layout');
     }
 
     return NextResponse.json({
@@ -108,7 +148,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (error: unknown) {
     console.error('[Revalidate] Unexpected error:', error);
-    const msg = error instanceof Error ? error.message : 'Internal server error';
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

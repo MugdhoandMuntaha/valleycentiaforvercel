@@ -19,10 +19,11 @@ export async function GET(
         if (searchParams.get('export') === 'true') {
             const exp = await exportCustomerData(id, false);
             if (exp.error) return NextResponse.json({ error: exp.error }, { status: 400 });
+            const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
             return new NextResponse(exp.data, {
                 headers: {
                     'Content-Type': 'application/json',
-                    'Content-Disposition': `attachment; filename="customer_${id}_export.json"`,
+                    'Content-Disposition': `attachment; filename="customer_${safeId}_export.json"`,
                 },
             });
         }
@@ -38,15 +39,35 @@ export async function GET(
         if (msg.includes('403') || msg.includes('Forbidden')) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        return NextResponse.json({ error: msg }, { status: 500 });
+        console.error('[GET /api/admin/users/[id]] Error:', err);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    }
+}
+
+function checkCsrfOrigin(req: NextRequest): boolean {
+    const origin = req.headers.get('origin');
+    const host = req.headers.get('host');
+    if (!origin || !host) return true;
+    try {
+        return new URL(origin).host === host;
+    } catch {
+        return false;
     }
 }
 
 export async function DELETE(
-    _req: NextRequest,
+    req: NextRequest,
     context: { params: Promise<{ id: string }> }
 ) {
     try {
+        if (!checkCsrfOrigin(req)) {
+            return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 });
+        }
+        const clientIp = getClientIp(req);
+        const rateCheck = checkRateLimit(`admin_user_delete_${clientIp}`, 20, 60000);
+        if (!rateCheck.success) {
+            return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+        }
         const { id } = await context.params;
         const res = await anonymizeCustomer(id);
         if (res.error) {
@@ -62,7 +83,8 @@ export async function DELETE(
         if (msg.includes('403') || msg.includes('Forbidden')) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        return NextResponse.json({ error: msg }, { status: 500 });
+        console.error('[GET /api/admin/users/[id]] Error:', err);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
     }
 }
 

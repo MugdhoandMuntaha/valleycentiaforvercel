@@ -33,10 +33,11 @@ export class OtpService {
             verified: false,
         });
 
+        const isTest = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
         return {
             success: true,
             message: `OTP sent successfully to ${phone}`,
-            testCode: code,
+            ...(isTest ? { testCode: code } : {}),
         };
     }
 
@@ -105,7 +106,8 @@ export class OtpService {
             return { success: true, mergedOrdersCount: 0 };
         }
 
-        const userIdentifier = String(user._id);
+        const userIdentifier = user.clerkId || String(user._id);
+        const userIdentifiers = Array.from(new Set([user.clerkId, String(user._id)].filter(Boolean))) as string[];
 
         const updateOrdersResult = await Order.updateMany(
             {
@@ -124,7 +126,7 @@ export class OtpService {
         if (guest.addresses && guest.addresses.length > 0) {
             for (const addr of guest.addresses) {
                 const existing = await Address.findOne({
-                    userId: userIdentifier,
+                    userId: { $in: userIdentifiers },
                     addressLine1: addr.addressLine1,
                     city: addr.city,
                 });

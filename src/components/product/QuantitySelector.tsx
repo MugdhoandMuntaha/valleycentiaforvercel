@@ -7,9 +7,11 @@ interface QuantitySelectorProps {
     quantity: number;
     onChange: (quantity: number) => void;
     min?: number;
+    max?: number;
 }
 
-export default function QuantitySelector({ quantity, onChange, min = 1 }: QuantitySelectorProps) {
+export default function QuantitySelector({ quantity, onChange, min = 1, max }: QuantitySelectorProps) {
+    const atMax = max !== undefined && quantity >= max;
     return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <span
@@ -75,7 +77,8 @@ export default function QuantitySelector({ quantity, onChange, min = 1 }: Quanti
                 </span>
                 <button
                     type="button"
-                    onClick={() => onChange(quantity + 1)}
+                    onClick={() => onChange(max !== undefined ? Math.min(max, quantity + 1) : quantity + 1)}
+                    disabled={atMax}
                     style={{
                         width: '36px',
                         height: '36px',
@@ -85,12 +88,12 @@ export default function QuantitySelector({ quantity, onChange, min = 1 }: Quanti
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'center',
-                        cursor: 'pointer',
-                        color: '#1a1a1a',
+                        cursor: atMax ? 'not-allowed' : 'pointer',
+                        color: atMax ? '#bbb' : '#1a1a1a',
                         transition: 'background 0.2s',
                     }}
                     onMouseEnter={(e) => {
-                        e.currentTarget.style.background = '#e5e5e5';
+                        if (!atMax) e.currentTarget.style.background = '#e5e5e5';
                     }}
                     onMouseLeave={(e) => {
                         e.currentTarget.style.background = 'transparent';

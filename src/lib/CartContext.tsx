@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { useAuth } from '@/lib/AuthContext';
 import { useToast } from '@/lib/ToastContext';
 import { getCartItemKey, mergeCartItems, normalizeSize } from '@/lib/cartUtils';
+import { computeRemainingCartItems } from '@/lib/checkoutSession';
 
 export { getCartItemKey, normalizeSize, mergeCartItems };
 
@@ -20,10 +21,23 @@ export interface CartItem {
     stockQuantity?: number;
 }
 
+interface RawStoredCartItem {
+    id?: string | number;
+    slug?: string;
+    name?: string;
+    image?: string;
+    price?: number | string;
+    originalPrice?: number | string;
+    size?: string | null;
+    quantity?: number | string;
+    stockQuantity?: number;
+}
+
 interface CartContextType {
     items: CartItem[];
     addToCart: (item: Omit<CartItem, 'quantity'>, quantity?: number) => void;
     removeFromCart: (id: string, size?: string) => void;
+    removeItemsFromCart: (keysToRemove: string[]) => void;
     updateQuantity: (id: string, quantity: number, size?: string) => void;
     clearCart: () => void;
     totalItems: number;
@@ -32,6 +46,7 @@ interface CartContextType {
     /** @deprecated Use useToast().showToast instead — kept for backward compat */
     showToast: (message: string, type?: 'success' | 'info' | 'error' | 'cart') => void;
     isHydrated: boolean;
+    isCartReady: boolean;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -40,10 +55,25 @@ const CART_STORAGE_KEY = 'valleycentia-cart';
 const GUEST_CART_FLAG = 'valleycentia-guest-cart';
 const PENDING_CART_INTENT_KEY = 'valleycentia-pending-cart-intent';
 
+function sanitizeStoredItems(rawList: RawStoredCartItem[]): CartItem[] {
+    return rawList.map((item) => ({
+        id: String(item.id || ''),
+        slug: String(item.slug || ''),
+        name: String(item.name || ''),
+        image: String(item.image || '/no-image.svg'),
+        size: normalizeSize(item.size),
+        quantity: Math.max(1, Math.min(Number(item.quantity) || 1, 10)),
+        price: Math.ceil(Number(item.price) || 0),
+        originalPrice: item.originalPrice ? Math.ceil(Number(item.originalPrice)) : undefined,
+        stockQuantity: item.stockQuantity,
+    }));
+}
+
 /* ===== Provider ===== */
 export function CartProvider({ children }: { children: React.ReactNode }) {
     const [items, setItems] = useState<CartItem[]>([]);
     const [isHydrated, setIsHydrated] = useState(false);
+    const [isCartReady, setIsCartReady] = useState(false);
     const [cartBounce, setCartBounce] = useState(false);
 
     const { user, loading: authLoading } = useAuth();
@@ -54,30 +84,80 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     const lastUserRef = useRef<string | null>(null);
     const isUserMutationRef = useRef(false);
     const lastAddRef = useRef<{ key: string; time: number }>({ key: '', time: 0 });
+    const itemsRef = useRef<CartItem[]>([]);
+
+    useEffect(() => {
+        itemsRef.current = items;
+    }, [items]);
+
+    // Action: Add to Cart with rapid multi-tap / double-submit throttling
+    const addToCart = useCallback((item: Omit<CartItem, 'quantity'>, quantity = 1) => {
+        if (item.stockQuantity !== undefined && item.stockQuantity <= 0) {
+            showToast('This item is currently out of stock', 'error');
+            return;
+        }
+
+        const normSize = normalizeSize(item.size);
+        const key = getCartItemKey(item.id, normSize);
+
+        // Accidental double-tap / double-submit throttle (350ms window)
+        const now = Date.now();
+        if (lastAddRef.current.key === key && now - lastAddRef.current.time < 350) {
+            return;
+        }
+        lastAddRef.current = { key, time: now };
+        isUserMutationRef.current = true;
+
+        const roundedItem: Omit<CartItem, 'quantity'> = {
+            ...item,
+            id: String(item.id),
+            size: normSize,
+            price: Math.ceil(item.price),
+            originalPrice: item.originalPrice ? Math.ceil(item.originalPrice) : undefined,
+        };
+
+        setItems((prev) => {
+            const existingIndex = prev.findIndex((i) => getCartItemKey(i.id, i.size) === key);
+            const maxStock = item.stockQuantity !== undefined ? item.stockQuantity : 10;
+            const limit = Math.max(1, Math.min(maxStock, 10));
+
+            if (existingIndex > -1) {
+                const updated = [...prev];
+                const existing = updated[existingIndex];
+                updated[existingIndex] = {
+                    ...existing,
+                    ...roundedItem,
+                    quantity: Math.max(1, Math.min(existing.quantity + quantity, limit)),
+                };
+                return updated;
+            }
+
+            return [...prev, { ...roundedItem, quantity: Math.max(1, Math.min(quantity, limit)) }];
+        });
+
+        setCartBounce(true);
+        setTimeout(() => setCartBounce(false), 700);
+        showToast(`${item.name.length > 30 ? item.name.substring(0, 30) + '…' : item.name} added to cart`, 'cart');
+    }, [showToast]);
 
     // Step 1: Hydrate from localStorage on initial client mount
     useEffect(() => {
-        try {
-            const stored = localStorage.getItem(CART_STORAGE_KEY);
-            if (stored) {
-                const parsed = JSON.parse(stored);
-                if (Array.isArray(parsed)) {
-                    // Sanitize and normalize all keys/sizes from previous storage
-                    const cleanItems: CartItem[] = parsed.map((item: any) => ({
-                        ...item,
-                        id: String(item.id),
-                        size: normalizeSize(item.size),
-                        quantity: Math.max(1, Math.min(Number(item.quantity) || 1, 10)),
-                        price: Math.ceil(Number(item.price) || 0),
-                        originalPrice: item.originalPrice ? Math.ceil(Number(item.originalPrice)) : undefined,
-                    }));
-                    setItems(cleanItems);
+        queueMicrotask(() => {
+            try {
+                const stored = localStorage.getItem(CART_STORAGE_KEY);
+                if (stored) {
+                    const parsed = JSON.parse(stored);
+                    if (Array.isArray(parsed)) {
+                        const cleanItems = sanitizeStoredItems(parsed as RawStoredCartItem[]);
+                        itemsRef.current = cleanItems;
+                        setItems(cleanItems);
+                    }
                 }
+            } catch {
+                // ignore parse errors
             }
-        } catch {
-            // ignore parse errors
-        }
-        setIsHydrated(true);
+            setIsHydrated(true);
+        });
     }, []);
 
     // Step 2: Auth resolution & Cart Loading / Merge Lifecycle
@@ -92,7 +172,10 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             lastUserRef.current = null;
             hasInitialLoaded.current = true;
             isUserMutationRef.current = false;
-            setItems([]);
+            queueMicrotask(() => {
+                setItems([]);
+                setIsCartReady(true);
+            });
             try {
                 localStorage.removeItem(CART_STORAGE_KEY);
                 localStorage.removeItem(GUEST_CART_FLAG);
@@ -104,6 +187,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         if (!currentUserId) {
             lastUserRef.current = null;
             hasInitialLoaded.current = true;
+            queueMicrotask(() => {
+                setIsCartReady(true);
+            });
             return;
         }
 
@@ -117,15 +203,12 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
                 const res = await fetch('/api/cart');
                 const data = res.ok ? await res.json() : { items: [] };
-                const dbItems: CartItem[] = (data.items || []).map((i: any) => ({
-                    ...i,
-                    id: String(i.id),
-                    size: normalizeSize(i.size),
-                }));
+                const dbItems = sanitizeStoredItems(Array.isArray(data.items) ? (data.items as RawStoredCartItem[]) : []);
 
-                if (isGuestCartPending && items.length > 0) {
+                const currentLocalItems = itemsRef.current;
+                if (isGuestCartPending && currentLocalItems.length > 0) {
                     // Exactly-once guest-to-user merge transition
-                    const merged = mergeCartItems(dbItems, items);
+                    const merged = mergeCartItems(dbItems, currentLocalItems);
                     isUserMutationRef.current = false;
                     setItems(merged);
                     try {
@@ -141,7 +224,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                     });
                 } else {
                     // PURE READ on page load / refresh: DB is single source of truth
-                    // Never merge, never double, never write to DB
                     isUserMutationRef.current = false;
                     setItems(dbItems);
                     try {
@@ -153,17 +235,18 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 console.error('Failed to initialize user cart:', err);
             } finally {
                 hasInitialLoaded.current = true;
+                setIsCartReady(true);
             }
         }
 
         if (isUserTransition || !hasInitialLoaded.current) {
-            initUserCart();
+            void initUserCart();
         }
-    }, [isHydrated, authLoading, user, items]);
+    }, [isHydrated, authLoading, user]);
 
     // Step 3: Execute pending "Add to Cart" intent once and clear it
     useEffect(() => {
-        if (!isHydrated || !hasInitialLoaded.current) return;
+        if (!isHydrated || !isCartReady) return;
 
         try {
             const rawIntent = sessionStorage.getItem(PENDING_CART_INTENT_KEY);
@@ -171,13 +254,17 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 sessionStorage.removeItem(PENDING_CART_INTENT_KEY);
                 const intent = JSON.parse(rawIntent);
                 if (intent && intent.id) {
-                    addToCart(intent, intent.quantity || 1);
+                    queueMicrotask(() => {
+                        addToCart(intent, intent.quantity || 1);
+                    });
                 }
             }
         } catch {
-            sessionStorage.removeItem(PENDING_CART_INTENT_KEY);
+            try {
+                sessionStorage.removeItem(PENDING_CART_INTENT_KEY);
+            } catch { /* ignore */ }
         }
-    }, [isHydrated, hasInitialLoaded.current]);
+    }, [isHydrated, isCartReady, addToCart]);
 
     // Step 4: Cross-tab synchronization via storage event
     useEffect(() => {
@@ -186,11 +273,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
                 try {
                     const parsed = JSON.parse(e.newValue);
                     if (Array.isArray(parsed)) {
-                        const cleanItems = parsed.map((item: any) => ({
-                            ...item,
-                            id: String(item.id),
-                            size: normalizeSize(item.size),
-                        }));
+                        const cleanItems = sanitizeStoredItems(parsed as RawStoredCartItem[]);
                         isUserMutationRef.current = false;
                         setItems(cleanItems);
                     }
@@ -207,27 +290,22 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     // Step 5: Focus refetch for logged-in users (multi-tab consistency)
     useEffect(() => {
         const handleFocus = async () => {
-            if (user && hasInitialLoaded.current) {
-                try {
-                    const res = await fetch('/api/cart');
-                    if (res.ok) {
-                        const data = await res.json();
-                        if (Array.isArray(data.items)) {
-                            const dbItems = data.items.map((i: any) => ({
-                                ...i,
-                                id: String(i.id),
-                                size: normalizeSize(i.size),
-                            }));
-                            isUserMutationRef.current = false;
-                            setItems(dbItems);
-                            try {
-                                localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(dbItems));
-                            } catch {}
-                        }
+            if (!user || !hasInitialLoaded.current || isUserMutationRef.current) return;
+            try {
+                const res = await fetch('/api/cart');
+                if (res.ok && !isUserMutationRef.current) {
+                    const data = await res.json();
+                    if (Array.isArray(data.items) && !isUserMutationRef.current) {
+                        const dbItems = sanitizeStoredItems(data.items as RawStoredCartItem[]);
+                        isUserMutationRef.current = false;
+                        setItems(dbItems);
+                        try {
+                            localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(dbItems));
+                        } catch {}
                     }
-                } catch {
-                    // ignore focus fetch errors
                 }
+            } catch {
+                // ignore focus fetch errors
             }
         };
 
@@ -268,51 +346,6 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return () => clearTimeout(timeout);
     }, [items, user, isHydrated]);
 
-    // Action: Add to Cart with rapid multi-tap / double-submit throttling
-    const addToCart = useCallback((item: Omit<CartItem, 'quantity'>, quantity = 1) => {
-        const normSize = normalizeSize(item.size);
-        const key = getCartItemKey(item.id, normSize);
-
-        // Accidental double-tap / double-submit throttle (350ms window)
-        const now = Date.now();
-        if (lastAddRef.current.key === key && now - lastAddRef.current.time < 350) {
-            return;
-        }
-        lastAddRef.current = { key, time: now };
-        isUserMutationRef.current = true;
-
-        const roundedItem: Omit<CartItem, 'quantity'> = {
-            ...item,
-            id: String(item.id),
-            size: normSize,
-            price: Math.ceil(item.price),
-            originalPrice: item.originalPrice ? Math.ceil(item.originalPrice) : undefined,
-        };
-
-        setItems((prev) => {
-            const existingIndex = prev.findIndex((i) => getCartItemKey(i.id, i.size) === key);
-            const maxStock = item.stockQuantity !== undefined ? item.stockQuantity : 10;
-            const limit = Math.min(maxStock, 10);
-
-            if (existingIndex > -1) {
-                const updated = [...prev];
-                const existing = updated[existingIndex];
-                updated[existingIndex] = {
-                    ...existing,
-                    ...roundedItem,
-                    quantity: Math.max(1, Math.min(existing.quantity + quantity, limit)),
-                };
-                return updated;
-            }
-
-            return [...prev, { ...roundedItem, quantity: Math.max(1, Math.min(quantity, limit)) }];
-        });
-
-        setCartBounce(true);
-        setTimeout(() => setCartBounce(false), 700);
-        showToast(`${item.name.length > 30 ? item.name.substring(0, 30) + '…' : item.name} added to cart`, 'cart');
-    }, [showToast]);
-
     // Action: Remove from Cart
     const removeFromCart = useCallback((id: string, size?: string) => {
         const normSize = normalizeSize(size);
@@ -339,6 +372,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
             return prev.map((i) => {
                 if (getCartItemKey(i.id, i.size) === key) {
                     const maxStock = i.stockQuantity !== undefined ? i.stockQuantity : 10;
+                    if (maxStock <= 0) return i;
                     return { ...i, quantity: Math.max(1, Math.min(quantity, Math.min(maxStock, 10))) };
                 }
                 return i;
@@ -346,9 +380,42 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         });
     }, []);
 
+    // Action: Remove only the purchased item keys from Cart
+    const removeItemsFromCart = useCallback((keysToRemove: string[]) => {
+        if (!keysToRemove || keysToRemove.length === 0) return;
+        isUserMutationRef.current = false;
+
+        const remaining = computeRemainingCartItems(itemsRef.current, 'cart_selected', keysToRemove);
+        itemsRef.current = remaining;
+        setItems((prev) => computeRemainingCartItems(prev, 'cart_selected', keysToRemove));
+
+        try {
+            if (remaining.length > 0) {
+                localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(remaining));
+                if (!user) {
+                    localStorage.setItem(GUEST_CART_FLAG, 'true');
+                }
+            } else {
+                localStorage.removeItem(CART_STORAGE_KEY);
+                localStorage.removeItem(GUEST_CART_FLAG);
+            }
+        } catch {}
+
+        if (user) {
+            fetch('/api/cart', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ items: remaining }),
+                keepalive: true,
+            }).catch(err => console.error('Error updating remaining cart items in DB:', err));
+        }
+    }, [user]);
+
     // Action: Clear Cart
     const clearCart = useCallback(() => {
-        isUserMutationRef.current = true;
+        // Explicit keepalive sync below clears DB immediately; avoid duplicate debounced POST
+        isUserMutationRef.current = false;
+        itemsRef.current = [];
         setItems([]);
         try {
             localStorage.removeItem(CART_STORAGE_KEY);
@@ -370,7 +437,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
 
     return (
         <CartContext.Provider
-            value={{ items, addToCart, removeFromCart, updateQuantity, clearCart, totalItems, totalPrice, cartBounce, showToast, isHydrated }}
+            value={{ items, addToCart, removeFromCart, removeItemsFromCart, updateQuantity, clearCart, totalItems, totalPrice, cartBounce, showToast, isHydrated, isCartReady }}
         >
             {children}
         </CartContext.Provider>

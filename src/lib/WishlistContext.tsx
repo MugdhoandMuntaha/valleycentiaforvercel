@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import { getWishlist, addToWishlist, removeFromWishlist } from './db/queries';
 import { useToast } from './ToastContext';
@@ -21,53 +21,93 @@ const WishlistContext = createContext<WishlistContextType>({
     loading: false,
 });
 
+const EMPTY_WISHLIST: string[] = [];
+
 export function WishlistProvider({ children }: { children: React.ReactNode }) {
     const { user } = useAuth();
     const { showToast } = useToast();
     const [wishlist, setWishlist] = useState<string[]>([]);
     const [loading, setLoading] = useState(false);
+    const pendingToggleRef = useRef<Set<string>>(new Set());
 
-    // Load wishlist when user logs in
+    // Load wishlist when user logs in; derive empty list when logged out
     useEffect(() => {
-        if (user?.id) {
-            setLoading(true);
-            getWishlist(user.id).then(ids => {
-                setWishlist(ids);
-                setLoading(false);
-            });
-        } else {
-            setWishlist([]);
+        const userId = user?.id;
+        if (!userId) {
+            return;
         }
+
+        let cancelled = false;
+        queueMicrotask(() => {
+            if (!cancelled) setLoading(true);
+        });
+
+        getWishlist(userId)
+            .then((ids) => {
+                if (!cancelled) {
+                    setWishlist(ids);
+                    setLoading(false);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) setLoading(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
     }, [user?.id]);
 
+    const activeWishlist = user?.id ? wishlist : EMPTY_WISHLIST;
+
     const isWishlisted = useCallback((productId: string) => {
-        return wishlist.includes(productId);
-    }, [wishlist]);
+        return activeWishlist.includes(productId);
+    }, [activeWishlist]);
 
     const toggleWishlist = useCallback(async (productId: string) => {
         if (!user?.id) {
             showToast('Please sign in to add to wishlist', 'info');
             return;
         }
-
-        if (wishlist.includes(productId)) {
-            setWishlist(prev => prev.filter(id => id !== productId));
-            await removeFromWishlist(user.id, productId);
-            showToast('Removed from wishlist', 'info');
-        } else {
-            setWishlist(prev => [...prev, productId]);
-            await addToWishlist(user.id, productId);
-            showToast('Added to wishlist ♥', 'success');
+        if (pendingToggleRef.current.has(productId)) {
+            return;
         }
-    }, [user?.id, wishlist, showToast]);
+
+        pendingToggleRef.current.add(productId);
+        const wasWishlisted = activeWishlist.includes(productId);
+
+        try {
+            if (wasWishlisted) {
+                setWishlist(prev => prev.filter(id => id !== productId));
+                const { error } = await removeFromWishlist(user.id, productId);
+                if (error) {
+                    setWishlist(prev => (prev.includes(productId) ? prev : [...prev, productId]));
+                    showToast('Could not update wishlist. Please try again.', 'error');
+                } else {
+                    showToast('Removed from wishlist', 'info');
+                }
+            } else {
+                setWishlist(prev => (prev.includes(productId) ? prev : [...prev, productId]));
+                const { error } = await addToWishlist(user.id, productId);
+                if (error) {
+                    setWishlist(prev => prev.filter(id => id !== productId));
+                    showToast('Could not update wishlist. Please try again.', 'error');
+                } else {
+                    showToast('Added to wishlist ♥', 'success');
+                }
+            }
+        } finally {
+            pendingToggleRef.current.delete(productId);
+        }
+    }, [user, activeWishlist, showToast]);
 
     return (
         <WishlistContext.Provider value={{
-            wishlist,
-            wishlistCount: wishlist.length,
+            wishlist: activeWishlist,
+            wishlistCount: activeWishlist.length,
             isWishlisted,
             toggleWishlist,
-            loading,
+            loading: user?.id ? loading : false,
         }}>
             {children}
         </WishlistContext.Provider>

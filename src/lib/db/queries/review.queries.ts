@@ -17,7 +17,8 @@ import type { ReviewData } from './types';
  * Never trusts client-supplied identifiers alone.
  */
 async function getSessionUser(testAuthUser?: { userId: string; role?: string; email?: string }): Promise<{ userId: string; role?: string; email?: string } | null> {
-    if (testAuthUser && testAuthUser.userId) {
+    const isTestRuntime = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
+    if (isTestRuntime && testAuthUser && testAuthUser.userId) {
         return testAuthUser;
     }
     try {
@@ -39,6 +40,26 @@ async function getSessionUser(testAuthUser?: { userId: string; role?: string; em
     return null;
 }
 
+async function resolveAuthorIdentifiers(sessionUserId: string): Promise<{
+    user: { _id?: unknown; role?: string; status?: string; email?: string; clerkId?: string | null; fullName?: string | null; displayName?: string | null; phone?: string | null } | null;
+    authorIds: string[];
+}> {
+    const isMongoId = mongoose.Types.ObjectId.isValid(sessionUserId);
+    const queryOr: Record<string, unknown>[] = [{ clerkId: sessionUserId }, { email: sessionUserId }];
+    if (isMongoId) {
+        queryOr.push({ _id: sessionUserId });
+    }
+    const user = await User.findOne({ $or: queryOr })
+        .select('role status email clerkId fullName displayName phone')
+        .lean();
+    const authorIds = [sessionUserId];
+    if (user) {
+        if (user.clerkId && !authorIds.includes(user.clerkId)) authorIds.push(user.clerkId);
+        if (user._id && !authorIds.includes(String(user._id))) authorIds.push(String(user._id));
+    }
+    return { user, authorIds };
+}
+
 export async function getProductReviews(productId: string): Promise<ReviewData[]> {
     await connectToDatabase();
     // Exclude soft-deleted or unapproved reviews
@@ -51,73 +72,93 @@ export async function getProductReviews(productId: string): Promise<ReviewData[]
         .sort({ createdAt: -1 })
         .lean();
 
+    // Batch lookup missing reviewer names & locations in bulk queries (avoids N+1 per review)
+    const missingNameUserIds = new Set<string>();
+    const missingLocationUserIds = new Set<string>();
+    for (const r of reviews) {
+        const uid = r.userId ? String(r.userId) : '';
+        if (!uid) continue;
+        if (!(r as any).userName && !(r as any).user_name) missingNameUserIds.add(uid);
+        if (!(r as any).location) missingLocationUserIds.add(uid);
+    }
+
+    const allMissingIds = Array.from(new Set([...missingNameUserIds, ...missingLocationUserIds]));
+    const userNameMap = new Map<string, string>();
+    const locationMap = new Map<string, string>();
+
+    if (allMissingIds.length > 0) {
+        try {
+            const mongoIds = allMissingIds.filter(id => mongoose.Types.ObjectId.isValid(id));
+            const [users, addresses, orders] = await Promise.all([
+                User.find({
+                    $or: [
+                        { clerkId: { $in: allMissingIds } },
+                        { email: { $in: allMissingIds } },
+                        ...(mongoIds.length > 0 ? [{ _id: { $in: mongoIds } }] : []),
+                    ],
+                }).select('clerkId email displayName fullName').lean(),
+                missingLocationUserIds.size > 0
+                    ? Address.find({ userId: { $in: Array.from(missingLocationUserIds) } })
+                          .sort({ isDefault: -1 })
+                          .select('userId city state')
+                          .lean()
+                    : Promise.resolve([]),
+                Order.find({ userId: { $in: allMissingIds } })
+                    .select('userId shippingName billingName shippingCity')
+                    .lean(),
+            ]);
+
+            for (const u of users) {
+                const name = u.displayName || u.fullName || null;
+                if (!name) continue;
+                if (u.clerkId) userNameMap.set(u.clerkId, name);
+                if (u.email) userNameMap.set(u.email, name);
+                if (u._id) userNameMap.set(String(u._id), name);
+            }
+            for (const addr of addresses) {
+                const loc = addr.city || addr.state || null;
+                if (loc && addr.userId && !locationMap.has(String(addr.userId))) {
+                    locationMap.set(String(addr.userId), loc);
+                }
+            }
+            for (const ord of orders) {
+                const uid = ord.userId ? String(ord.userId) : '';
+                if (!uid) continue;
+                const ordName = ord.shippingName || ord.billingName || null;
+                if (ordName && !userNameMap.has(uid)) userNameMap.set(uid, ordName);
+                if (ord.shippingCity && !locationMap.has(uid)) locationMap.set(uid, ord.shippingCity);
+            }
+        } catch (batchErr) {
+            console.error('Error batch-loading reviewer info:', batchErr);
+        }
+    }
+
     const result: ReviewData[] = [];
     for (const review of reviews) {
-        let reviewerName = (review as any).userName || (review as any).user_name || null;
-        let reviewerLocation = (review as any).location || null;
+        const uid = review.userId ? String(review.userId) : '';
+        let reviewerName = (review as any).userName || (review as any).user_name || (uid ? userNameMap.get(uid) : null) || null;
+        const reviewerLocation = (review as any).location || (uid ? locationMap.get(uid) : null) || null;
 
-        // If not stored on review (e.g. older reviews), look up by user ID
-        if ((!reviewerName || !reviewerLocation) && review.userId) {
+        // Rare fallback: Clerk API only if still missing a name for a Clerk userId
+        if (!reviewerName && uid.startsWith('user_')) {
             try {
-                // 1. Check User collection (by clerkId, email, or _id)
-                const isMongoId = mongoose.Types.ObjectId.isValid(review.userId);
-                const queryOr: any[] = [{ clerkId: review.userId }, { email: review.userId }];
-                if (isMongoId) {
-                    queryOr.push({ _id: review.userId });
+                const { clerkClient } = await import('@clerk/nextjs/server');
+                const client = await clerkClient();
+                const clerkUser = await client.users.getUser(uid);
+                if (clerkUser) {
+                    const fullName = `${clerkUser.firstName || ''} ${clerkUser.lastName || ''}`.trim();
+                    reviewerName = fullName || clerkUser.username || clerkUser.firstName || null;
                 }
-                const user = await User.findOne({ $or: queryOr }).select('displayName fullName').lean();
-                if (user && !reviewerName) {
-                    reviewerName = user.displayName || user.fullName || null;
-                }
-
-                // 2. Check Address collection for location
-                if (!reviewerLocation) {
-                    const addr = await Address.findOne({ userId: review.userId }).sort({ isDefault: -1 }).select('city state').lean();
-                    if (addr?.city || addr?.state) {
-                        reviewerLocation = addr.city || addr.state;
-                    }
-                }
-
-                // 3. Check Order collection by userId
-                if (!reviewerName || !reviewerLocation) {
-                    const order = await Order.findOne({ userId: review.userId })
-                        .select('shippingName billingName shippingCity')
-                        .lean();
-                    if (order) {
-                        if (!reviewerName) {
-                            reviewerName = order.shippingName || order.billingName || null;
-                        }
-                        if (!reviewerLocation && order.shippingCity) {
-                            reviewerLocation = order.shippingCity;
-                        }
-                    }
-                }
-
-                // 4. If userId is a Clerk ID, query Clerk API
-                if (!reviewerName && String(review.userId).startsWith('user_')) {
-                    try {
-                        const { clerkClient } = await import('@clerk/nextjs/server');
-                        const client = await clerkClient();
-                        const clerkUser = await client.users.getUser(String(review.userId));
-                        if (clerkUser) {
-                            const fullName = `${clerkUser.firstName || ''} ${clerkUser.lastName || ''}`.trim();
-                            reviewerName = fullName || clerkUser.username || clerkUser.firstName || null;
-                        }
-                    } catch {
-                        // Clerk API fallback optional
-                    }
-                }
-
-                // Persist found fields back to Review document so subsequent reads are instant
-                const updatesToPersist: Record<string, any> = {};
-                if (reviewerName && !(review as any).userName) updatesToPersist.userName = reviewerName;
-                if (reviewerLocation && !(review as any).location) updatesToPersist.location = reviewerLocation;
-                if (Object.keys(updatesToPersist).length > 0) {
-                    Review.findByIdAndUpdate(review._id, updatesToPersist).catch(() => {});
-                }
-            } catch (lookupErr) {
-                console.error('Error finding reviewer info for review:', review._id, lookupErr);
+            } catch {
+                // Clerk API fallback optional
             }
+        }
+
+        const updatesToPersist: Record<string, unknown> = {};
+        if (reviewerName && !(review as any).userName) updatesToPersist.userName = reviewerName;
+        if (reviewerLocation && !(review as any).location) updatesToPersist.location = reviewerLocation;
+        if (Object.keys(updatesToPersist).length > 0) {
+            Review.findByIdAndUpdate(review._id, updatesToPersist).catch(() => {});
         }
 
         result.push({
@@ -168,8 +209,22 @@ export async function submitReview(data: {
 
         const userId = sessionUser.userId;
         const productId = data.productId || data.product_id || '';
-        if (!productId) {
-            return { error: 'Product ID is required', status: 400 };
+        if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
+            return { error: 'Valid Product ID is required', status: 400 };
+        }
+
+        const ratingNum = Number(data.rating);
+        if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+            return { error: 'Rating must be an integer between 1 and 5.', status: 400 };
+        }
+
+        const cleanBody = typeof data.body === 'string' ? data.body.trim() : '';
+        if (!cleanBody || cleanBody.length > 5000) {
+            return { error: 'Review body must be between 1 and 5000 characters.', status: 400 };
+        }
+
+        if (data.images && data.images.length > 5) {
+            return { error: 'You can upload a maximum of 5 images per review.', status: 400 };
         }
 
         // Fetch user from DB to resolve user identifiers and verify verified name
@@ -178,7 +233,11 @@ export async function submitReview(data: {
                 { clerkId: userId },
                 ...(mongoose.Types.ObjectId.isValid(userId) ? [{ _id: userId }] : [])
             ]
-        }).lean();
+        }).select('clerkId email fullName displayName phone status').lean();
+
+        if (user?.status === 'suspended') {
+            return { error: 'Your account has been suspended.', status: 403 };
+        }
 
         const userIdentifiers = [userId];
         if (user) {
@@ -198,32 +257,32 @@ export async function submitReview(data: {
             return { error: 'You have already reviewed this product. You can edit your existing review instead.' };
         }
 
-        let isVerified = false;
-        if (data.orderItemId) {
-            isVerified = true;
-        } else {
-            const productMatch: any[] = [{ 'orderItems.productId': productId }];
-            if (mongoose.Types.ObjectId.isValid(productId)) {
-                productMatch.push({ 'orderItems.productId': new mongoose.Types.ObjectId(productId) });
-            }
-
-            const userMatch: any[] = [{ userId: { $in: userIdentifiers } }];
-            if (user?.email) {
-                userMatch.push({ guestEmail: user.email.toLowerCase() });
-            }
-            if (user?.phone) {
-                userMatch.push({ guestPhone: user.phone });
-            }
-
-            const hasPurchased = await Order.exists({
-                $and: [
-                    { $or: userMatch },
-                    { $or: productMatch },
-                    { status: { $in: ['confirmed', 'processing', 'shipped', 'in_transit', 'delivered'] } },
-                ],
-            });
-            isVerified = Boolean(hasPurchased);
+        const productMatch: Record<string, unknown>[] = [{ 'orderItems.productId': productId }];
+        if (mongoose.Types.ObjectId.isValid(productId)) {
+            productMatch.push({ 'orderItems.productId': new mongoose.Types.ObjectId(productId) });
         }
+
+        const userMatch: Record<string, unknown>[] = [{ userId: { $in: userIdentifiers } }];
+        if (user?.email) {
+            userMatch.push({ guestEmail: user.email.toLowerCase() });
+        }
+        if (user?.phone) {
+            userMatch.push({ guestPhone: user.phone });
+        }
+
+        const orderFilter: Record<string, unknown> = {
+            $and: [
+                { $or: userMatch },
+                { $or: productMatch },
+                { status: { $in: ['confirmed', 'processing', 'shipped', 'in_transit', 'delivered'] } },
+                ...(data.orderItemId && mongoose.Types.ObjectId.isValid(data.orderItemId)
+                    ? [{ 'orderItems._id': new mongoose.Types.ObjectId(data.orderItemId) }]
+                    : []),
+            ],
+        };
+
+        const hasPurchased = await Order.exists(orderFilter);
+        const isVerified = Boolean(hasPurchased);
 
         let reviewerLocation = data.location?.trim() || null;
         if (!reviewerLocation) {
@@ -242,9 +301,9 @@ export async function submitReview(data: {
             userName: reviewerDisplayName,
             location: reviewerLocation,
             orderItemId: data.orderItemId || null,
-            rating: data.rating,
-            title: data.title || null,
-            body: data.body,
+            rating: ratingNum,
+            title: data.title?.trim() || null,
+            body: cleanBody,
             isVerified,
             isApproved: true,
             status: 'active',
@@ -264,19 +323,47 @@ export async function submitReview(data: {
 
 export async function voteHelpfulReview({
     reviewId,
+    testAuthUser,
 }: {
     reviewId: string;
-}): Promise<{ error: string | null; helpfulCount?: number }> {
+    testAuthUser?: { userId: string; role?: string; email?: string };
+}): Promise<{ error: string | null; helpfulCount?: number; status?: number }> {
     await connectToDatabase();
     try {
-        const review = await Review.findByIdAndUpdate(
-            reviewId,
-            { $inc: { helpfulCount: 1 } },
+        const sessionUser = await getSessionUser(testAuthUser);
+        if (!sessionUser || !sessionUser.userId || sessionUser.userId === 'dev-guest-user') {
+            return { error: 'Authentication required to vote on reviews.', status: 401 };
+        }
+
+        if (!reviewId || !mongoose.Types.ObjectId.isValid(reviewId)) {
+            return { error: 'Invalid review ID', status: 400 };
+        }
+
+        const existing = await Review.findById(reviewId).select('userId isDeleted status helpfulVoterIds').lean();
+        if (!existing || existing.isDeleted || existing.status === 'deleted') {
+            return { error: 'Review not found', status: 404 };
+        }
+        const { authorIds } = await resolveAuthorIdentifiers(sessionUser.userId);
+        if (authorIds.includes(String(existing.userId))) {
+            return { error: 'You cannot vote on your own review.', status: 400 };
+        }
+
+        const review = await Review.findOneAndUpdate(
+            {
+                _id: reviewId,
+                isDeleted: { $ne: true },
+                status: { $ne: 'deleted' },
+                helpfulVoterIds: { $ne: sessionUser.userId },
+            },
+            {
+                $addToSet: { helpfulVoterIds: sessionUser.userId },
+                $inc: { helpfulCount: 1 },
+            },
             { new: true }
         ).select('helpfulCount');
 
         if (!review) {
-            return { error: 'Review not found' };
+            return { error: 'You have already marked this review as helpful.', status: 409 };
         }
         return { error: null, helpfulCount: review.helpfulCount };
     } catch (err) {
@@ -298,6 +385,22 @@ export async function voteHelpfulReview({
  * 7. Storage cleanup removes unlinked review images from disk.
  * 8. Product average rating & count are recalculated immediately.
  */
+async function cleanupReviewUploadFiles(images: Array<{ url?: string | null }>): Promise<void> {
+    for (const img of images) {
+        if (img?.url && img.url.startsWith('/uploads/')) {
+            try {
+                const fileName = path.basename(img.url);
+                const diskPath = path.join(process.cwd(), 'public', 'uploads', fileName);
+                if (fs.existsSync(diskPath)) {
+                    await fs.promises.unlink(diskPath);
+                }
+            } catch (unlinkErr) {
+                console.error('Error deleting review image file from storage:', unlinkErr);
+            }
+        }
+    }
+}
+
 export async function deleteReview(params: {
     reviewId: string;
     userId?: string;
@@ -310,6 +413,10 @@ export async function deleteReview(params: {
         const sessionUser = await getSessionUser(params.testAuthUser);
         if (!sessionUser || !sessionUser.userId) {
             return { error: 'Authentication required. Please sign in to remove a review.', status: 401 };
+        }
+
+        if (!params.reviewId || !mongoose.Types.ObjectId.isValid(params.reviewId)) {
+            return { error: 'Invalid review ID', status: 400 };
         }
 
         const sessionUserId = sessionUser.userId;
@@ -327,7 +434,10 @@ export async function deleteReview(params: {
         if (isMongoId) {
             queryOr.push({ _id: sessionUserId });
         }
-        const user = await User.findOne({ $or: queryOr }).select('role email clerkId').lean();
+        const user = await User.findOne({ $or: queryOr }).select('role status email clerkId').lean();
+        if (user?.status === 'suspended') {
+            return { error: 'Your account has been suspended.', status: 403 };
+        }
         const authorIds = [sessionUserId];
         if (user) {
             if (user.clerkId) authorIds.push(user.clerkId);
@@ -351,29 +461,18 @@ export async function deleteReview(params: {
         }
 
         // 4. Soft Delete: preserve audit trail
+        const removedImages = [...(review.images || [])];
         review.isDeleted = true;
         review.status = 'deleted';
         review.deletedAt = new Date();
         review.deletedBy = sessionUserId;
         review.deletionReason = params.reason || (isAdmin && !isAuthor ? 'Removed by store moderator' : 'Removed by author');
-
-        // 5. Clean up associated image files from local disk storage
-        for (const img of review.images || []) {
-            if (img.url && img.url.startsWith('/uploads/')) {
-                try {
-                    const fileName = path.basename(img.url);
-                    const diskPath = path.join(process.cwd(), 'public', 'uploads', fileName);
-                    if (fs.existsSync(diskPath)) {
-                        await fs.promises.unlink(diskPath);
-                    }
-                } catch (unlinkErr) {
-                    console.error('Error deleting image file on review removal:', unlinkErr);
-                }
-            }
-        }
         review.images = [] as any;
 
         await review.save();
+
+        // 5. Clean up associated image files from local disk storage after DB commit
+        await cleanupReviewUploadFiles(removedImages);
 
         // 6. Recalculate product rating & review count
         await recalculateProductRating(String(review.productId));
@@ -405,13 +504,31 @@ export async function updateReview(data: {
             return { error: 'Authentication required. Please sign in to edit your review.', status: 401 };
         }
 
+        if (!data.reviewId || !mongoose.Types.ObjectId.isValid(data.reviewId)) {
+            return { error: 'Invalid review ID', status: 400 };
+        }
+
+        const ratingNum = Number(data.rating);
+        if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+            return { error: 'Rating must be an integer between 1 and 5.', status: 400 };
+        }
+
+        const cleanBody = typeof data.body === 'string' ? data.body.trim() : '';
+        if (!cleanBody || cleanBody.length > 5000) {
+            return { error: 'Review body must be between 1 and 5000 characters.', status: 400 };
+        }
+
         const review = await Review.findById(data.reviewId);
         if (!review || review.isDeleted || review.status === 'deleted') {
             return { error: 'Review not found', status: 404 };
         }
 
-        // A user can edit ONLY their own review (never someone else's)
-        if (review.userId !== sessionUser.userId) {
+        // A user can edit ONLY their own review (supports both Clerk ID and legacy Mongo _id)
+        const { user: authorUser, authorIds } = await resolveAuthorIdentifiers(sessionUser.userId);
+        if (authorUser?.status === 'suspended') {
+            return { error: 'Your account has been suspended.', status: 403 };
+        }
+        if (!authorIds.includes(String(review.userId))) {
             return { error: 'Forbidden: You can only edit your own review.', status: 403 };
         }
 
@@ -419,29 +536,14 @@ export async function updateReview(data: {
             return { error: 'You can upload a maximum of 5 images per review.', status: 400 };
         }
 
-        // Delete removed images from storage
         const newImages = data.images || [];
         const newUrls = new Set(newImages.map(img => img.url));
         const oldImages = review.images || [];
-        const removedImages = oldImages.filter(img => !newUrls.has(img.url));
+        const removedImages = data.images !== undefined ? oldImages.filter(img => !newUrls.has(img.url)) : [];
 
-        for (const img of removedImages) {
-            if (img.url && img.url.startsWith('/uploads/')) {
-                try {
-                    const fileName = path.basename(img.url);
-                    const diskPath = path.join(process.cwd(), 'public', 'uploads', fileName);
-                    if (fs.existsSync(diskPath)) {
-                        await fs.promises.unlink(diskPath);
-                    }
-                } catch (unlinkErr) {
-                    console.error('Error deleting removed review image from storage:', unlinkErr);
-                }
-            }
-        }
-
-        review.rating = data.rating;
-        review.title = data.title || null;
-        review.body = data.body || null;
+        review.rating = ratingNum;
+        review.title = data.title?.trim() || null;
+        review.body = cleanBody;
         if (data.location !== undefined) {
             review.location = data.location?.trim() || null;
         }
@@ -449,6 +551,11 @@ export async function updateReview(data: {
             review.images = (newImages as any);
         }
         await review.save();
+
+        // Delete removed images from storage only after DB save succeeds
+        if (removedImages.length > 0) {
+            await cleanupReviewUploadFiles(removedImages);
+        }
 
         await recalculateProductRating(String(review.productId));
 
@@ -480,13 +587,18 @@ export async function reportReview(params: {
             return { error: 'Invalid report reason. Allowed reasons: spam, offensive, fake, irrelevant.', status: 400 };
         }
 
+        if (!params.reviewId || !mongoose.Types.ObjectId.isValid(params.reviewId)) {
+            return { error: 'Invalid review ID', status: 400 };
+        }
+
         const review = await Review.findById(params.reviewId);
         if (!review || review.isDeleted || review.status === 'deleted') {
             return { error: 'Review not found.', status: 404 };
         }
 
         // Author cannot report their own review
-        if (review.userId === sessionUser.userId) {
+        const { authorIds } = await resolveAuthorIdentifiers(sessionUser.userId);
+        if (authorIds.includes(String(review.userId))) {
             return { error: 'You cannot report your own review.', status: 400 };
         }
 

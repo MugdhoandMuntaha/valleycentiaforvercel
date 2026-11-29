@@ -9,6 +9,9 @@ import {
     Download, ImageIcon, FileText, Loader2,
 } from 'lucide-react';
 
+import OrderRewardsBox from '@/components/account/OrderRewardsBox';
+import { useAuth } from '@/lib/AuthContext';
+
 interface CODOrderData {
     orderNumber: string;
     items: { name: string; quantity: number; price: number; size?: string }[];
@@ -30,16 +33,18 @@ interface CODOrderData {
 }
 
 export default function CODConfirmedPage() {
+    const { user } = useAuth();
     const [order, setOrder] = useState<CODOrderData | null>(null);
     const [downloading, setDownloading] = useState<'pdf' | 'png' | null>(null);
     const invoiceRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
-        const raw = sessionStorage.getItem('cod_order');
-        if (raw) {
-            try { setOrder(JSON.parse(raw)); } catch { /* ignore */ }
-            sessionStorage.removeItem('cod_order');
-        }
+        try {
+            const raw = sessionStorage.getItem('cod_order');
+            if (raw) {
+                setOrder(JSON.parse(raw));
+            }
+        } catch { /* ignore */ }
     }, []);
 
     const handleDownloadPNG = async () => {
@@ -158,7 +163,7 @@ export default function CODConfirmedPage() {
                     transition={{ delay: 0.25 }}
                     style={{ fontFamily: "'Outfit', sans-serif", fontSize: 28, fontWeight: 800, color: '#fff', margin: '0 0 6px' }}
                 >
-                    Order Confirmed!
+                    Order Placed!
                 </motion.h1>
                 <motion.p
                     initial={{ opacity: 0 }}
@@ -248,7 +253,7 @@ export default function CODConfirmedPage() {
                         </div>
 
                         {/* Table Header */}
-                        <div style={{
+                        <div className="cod-items-grid" style={{
                             display: 'grid', gridTemplateColumns: '1fr 60px 80px 90px',
                             padding: '8px 0', borderBottom: '2px solid #1a1a1a',
                             fontSize: 10, fontWeight: 700, color: '#999',
@@ -262,7 +267,7 @@ export default function CODConfirmedPage() {
 
                         {/* Table Rows */}
                         {order.items.map((item, idx) => (
-                            <div key={idx} style={{
+                            <div key={idx} className="cod-items-grid" style={{
                                 display: 'grid', gridTemplateColumns: '1fr 60px 80px 90px',
                                 padding: '12px 0', borderBottom: idx < order.items.length - 1 ? '1px solid #f5f5f5' : 'none',
                                 alignItems: 'center',
@@ -352,6 +357,15 @@ export default function CODConfirmedPage() {
                     </div>
                 </motion.div>
 
+                {/* Rewards Earned Box */}
+                <div className="no-print">
+                    <OrderRewardsBox
+                        eligibleAmount={Math.max(0, (order.subtotal || 0) - (order.promoDiscount || 0))}
+                        isDelivered={false}
+                        previewMember={typeof window !== 'undefined' && window.location.search.includes('preview=1')}
+                    />
+                </div>
+
                 {/* ── Action Buttons ── */}
                 <motion.div
                     className="no-print"
@@ -429,7 +443,7 @@ export default function CODConfirmedPage() {
 
                     {/* Navigation buttons */}
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                        <Link href="/" style={{
+                        <Link href="/shop" style={{
                             display: 'inline-flex', alignItems: 'center', gap: 8, width: '100%',
                             padding: '14px 32px', background: 'linear-gradient(135deg, #f5c518, #e6b800)',
                             color: '#1a1a1a', borderRadius: 14, fontSize: 14, fontWeight: 700,
@@ -439,10 +453,19 @@ export default function CODConfirmedPage() {
                         }}>
                             <Package size={16} /> Continue Shopping <ArrowRight size={14} />
                         </Link>
+                        {user && (
+                            <Link href="/account/orders" style={{
+                                display: 'inline-flex', alignItems: 'center', gap: 6,
+                                color: '#1a1a1a', fontSize: 13, textDecoration: 'none', fontWeight: 600,
+                                padding: '6px 0',
+                            }}>
+                                View My Orders
+                            </Link>
+                        )}
                         <Link href="/" style={{
                             display: 'inline-flex', alignItems: 'center', gap: 6,
                             color: '#999', fontSize: 13, textDecoration: 'none', fontWeight: 500,
-                            padding: '8px 0',
+                            padding: '4px 0',
                         }}>
                             <Home size={14} /> Back to Home
                         </Link>
@@ -455,7 +478,7 @@ export default function CODConfirmedPage() {
                 @media (max-width: 480px) {
                     #printable-invoice { border-radius: 14px !important; }
                     #printable-invoice > div { padding-left: 16px !important; padding-right: 16px !important; }
-                    #printable-invoice [style*="gridTemplateColumns: '1fr 60px 80px 90px'"] {
+                    .cod-items-grid {
                         grid-template-columns: 1fr 40px 60px 70px !important;
                     }
                 }

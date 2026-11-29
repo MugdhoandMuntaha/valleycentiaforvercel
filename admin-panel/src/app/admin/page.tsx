@@ -2,24 +2,27 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Package, TrendingUp, AlertTriangle, Plus, Image as ImageIcon, FileText } from 'lucide-react';
+import { Package, TrendingUp, AlertTriangle, Plus, Image as ImageIcon, FileText, LayoutGrid } from 'lucide-react';
 import { getAdminProducts } from '@/lib/db/adminQueries';
 
 export default function AdminDashboard() {
     const [stats, setStats] = useState({ total: 0, active: 0, outOfStock: 0 });
     const [loading, setLoading] = useState(true);
+    const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
         async function load() {
             try {
+                setError(null);
                 const products = await getAdminProducts();
                 setStats({
                     total: products.length,
                     active: products.filter(p => p.is_active).length,
                     outOfStock: products.filter(p => !p.in_stock || p.stock_quantity === 0).length,
                 });
-            } catch (err) {
+            } catch (err: any) {
                 console.error('Error loading dashboard stats:', err);
+                setError(err?.message || 'Failed to load dashboard statistics');
             } finally {
                 setLoading(false);
             }
@@ -95,6 +98,20 @@ export default function AdminDashboard() {
                     Add Product
                 </Link>
             </div>
+
+            {error && (
+                <div style={{
+                    padding: '12px 16px',
+                    marginBottom: 24,
+                    borderRadius: 'var(--radius-md)',
+                    background: 'rgba(239, 68, 68, 0.1)',
+                    border: '1px solid rgba(239, 68, 68, 0.3)',
+                    color: 'var(--color-error)',
+                    fontSize: 14,
+                }}>
+                    {error}
+                </div>
+            )}
 
             {/* Stats Grid */}
             <div style={{
@@ -223,6 +240,26 @@ export default function AdminDashboard() {
                     <span style={{ fontSize: 16, fontWeight: 600 }}>Manage Hero Slides</span>
                     <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                         Add, edit, and remove hero carousel banners
+                    </span>
+                </Link>
+                <Link
+                    href="/admin/promo-banners"
+                    style={{
+                        background: 'var(--color-bg-secondary)',
+                        border: '1px solid var(--color-border)',
+                        borderRadius: 'var(--radius-lg)',
+                        padding: 24,
+                        textDecoration: 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        transition: 'border-color var(--transition-fast)',
+                    }}
+                >
+                    <LayoutGrid size={24} style={{ color: 'var(--color-accent)' }} />
+                    <span style={{ fontSize: 16, fontWeight: 600 }}>Manage Promo Banners</span>
+                    <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
+                        Control the 2x2 promotional banner grid with images and videos
                     </span>
                 </Link>
                 <Link

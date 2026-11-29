@@ -1,5 +1,3 @@
-"use server";
-
 import mongoose from 'mongoose';
 import connectToDatabase from '@/lib/mongodb';
 import Product from '@/lib/models/Product';
@@ -29,8 +27,11 @@ export interface HeroSlideData {
     subtitle: string | null;
     cta_text: string | null;
     cta_link: string | null;
-    image_url: string;
+    image_url: string | null;
     mobile_image_url: string | null;
+    video_url: string | null;
+    video_poster_url: string | null;
+    mobile_video_url: string | null;
     image_alt: string | null;
     background_color: string | null;
     text_color: string | null;
@@ -244,6 +245,16 @@ export interface ProductFilters {
 // HELPERS
 // ============================================================================
 
+function getProductSubtitle(p: Record<string, unknown> | null | undefined): string | null {
+    if (!p) return null;
+    const sub = typeof p.subtitle === 'string' ? p.subtitle.trim() : '';
+    if (sub) return sub;
+    const shortDesc = typeof p.shortDescription === 'string' ? p.shortDescription.trim()
+        : (typeof p.short_description === 'string' ? p.short_description.trim() : '');
+    if (shortDesc) return shortDesc;
+    return null;
+}
+
 function toProductCard(p: Record<string, unknown>, brand?: Record<string, unknown> | null, category?: Record<string, unknown> | null): ProductCard {
     const badges = (p.badges as Array<Record<string, unknown>>) || [];
     const images = (p.images as Array<Record<string, unknown>>) || [];
@@ -256,15 +267,17 @@ function toProductCard(p: Record<string, unknown>, brand?: Record<string, unknow
     const basePrice = defaultSize ? (defaultSize.price as number) : (p.basePrice as number);
     const discountPercent = (p.discountPercent as number) || 0;
     const compareAtPrice = defaultSize
-        ? (discountPercent > 0 ? Math.ceil(basePrice / (1 - discountPercent / 100)) : basePrice)
+        ? (discountPercent > 0 && discountPercent < 100 ? Math.ceil(basePrice / (1 - discountPercent / 100)) : basePrice)
         : ((p.compareAtPrice as number) || null);
+
+    const canonicalSubtitle = getProductSubtitle(p);
 
     return {
         id: String(p._id),
         slug: p.slug as string,
         name: p.name as string,
-        subtitle: (p.subtitle as string) || null,
-        short_description: (p.shortDescription as string) || null,
+        subtitle: canonicalSubtitle,
+        short_description: canonicalSubtitle,
         base_price: basePrice,
         compare_at_price: compareAtPrice,
         discount_percent: discountPercent,
@@ -300,7 +313,7 @@ export async function getNavLinks(): Promise<NavLinkItem[]> {
     // Get linked category children
     const linkedCategoryIds = topLevel.map(n => n.linkedCategoryId).filter(Boolean);
 
-    let categoryChildrenMap: Record<string, { name: string; slug: string }[]> = {};
+    const categoryChildrenMap: Record<string, { name: string; slug: string }[]> = {};
     if (linkedCategoryIds.length > 0) {
         const catChildren = await Category.find({
             parentId: { $in: linkedCategoryIds },
@@ -349,18 +362,23 @@ export async function getHeroSlides(): Promise<HeroSlideData[]> {
     await connectToDatabase();
     const slides = await HeroSlide.find({ isActive: true }).sort('sortOrder').lean();
 
-    return slides.map(s => ({
-        id: String(s._id),
-        title: s.title,
-        subtitle: s.subtitle,
-        cta_text: s.ctaText,
-        cta_link: s.ctaLink,
-        image_url: s.imageUrl,
-        mobile_image_url: s.mobileImageUrl || null,
-        image_alt: s.imageAlt,
-        background_color: s.backgroundColor,
-        text_color: s.textColor,
-    }));
+    return slides
+        .filter(s => Boolean(s.imageUrl || s.mobileImageUrl || s.videoUrl || s.mobileVideoUrl))
+        .map(s => ({
+            id: String(s._id),
+            title: s.title,
+            subtitle: s.subtitle,
+            cta_text: s.ctaText,
+            cta_link: s.ctaLink,
+            image_url: s.imageUrl || null,
+            mobile_image_url: s.mobileImageUrl || null,
+            video_url: s.videoUrl || null,
+            video_poster_url: s.videoPosterUrl || null,
+            mobile_video_url: s.mobileVideoUrl || null,
+            image_alt: s.imageAlt,
+            background_color: s.backgroundColor,
+            text_color: s.textColor,
+        }));
 }
 
 // ============================================================================
@@ -488,7 +506,8 @@ export async function getProductCards(filters?: ProductFilters): Promise<Product
     }
 
     if (filters?.search) {
-        query.name = { $regex: filters.search, $options: 'i' };
+        const escapedSearch = filters.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        query.name = { $regex: escapedSearch, $options: 'i' };
     }
 
     // Sort
@@ -623,11 +642,12 @@ export async function searchProducts(query: string): Promise<ProductCard[]> {
     if (!query.trim()) return [];
     await connectToDatabase();
 
+    const escapedQuery = query.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const products = await Product.find({
         isActive: true,
         $or: [
-            { name: { $regex: query, $options: 'i' } },
-            { shortDescription: { $regex: query, $options: 'i' } },
+            { name: { $regex: escapedQuery, $options: 'i' } },
+            { shortDescription: { $regex: escapedQuery, $options: 'i' } },
         ],
     })
         .populate('brandId', 'name slug')
@@ -985,7 +1005,7 @@ export async function getVisibleChanges(): Promise<VisibleChangeItem[]> {
             const basePrice = defaultSize ? (defaultSize.price as number) : (product.basePrice as number);
             const discountPercent = (product.discountPercent as number) || 0;
             const compareAtPrice = defaultSize
-                ? (discountPercent > 0 ? Math.ceil(basePrice / (1 - discountPercent / 100)) : basePrice)
+                ? (discountPercent > 0 && discountPercent < 100 ? Math.ceil(basePrice / (1 - discountPercent / 100)) : basePrice)
                 : ((product.compareAtPrice as number) || null);
 
             return {

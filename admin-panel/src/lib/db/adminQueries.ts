@@ -1,5 +1,7 @@
 "use server";
 
+import mongoose from 'mongoose';
+import { deleteUploadedFile } from '@/lib/fileStorage';
 import { revalidatePath } from 'next/cache';
 import connectToDatabase from '@/lib/mongodb';
 import Product from '@/lib/models/Product';
@@ -7,6 +9,7 @@ import Brand from '@/lib/models/Brand';
 import Category from '@/lib/models/Category';
 import HomepageSection from '@/lib/models/HomepageSection';
 import HeroSlide from '@/lib/models/HeroSlide';
+import PromoBanner from '@/lib/models/PromoBanner';
 import Coupon from '@/lib/models/Coupon';
 import NavLink from '@/lib/models/NavLink';
 import VisibleChange from '@/lib/models/VisibleChange';
@@ -21,10 +24,14 @@ import Order from '@/lib/models/Order';
 import Address from '@/lib/models/Address';
 import Review from '@/lib/models/Review';
 import AuditLog from '@/lib/models/AuditLog';
+import RewardTransaction from '@/lib/models/RewardTransaction';
+import { getTierByPoints } from '@/lib/rewardsConfig';
 import { maskPhoneNumber, normalizePhoneNumber } from '@/lib/phone';
 import { isUserAdmin, hasAdminPermission, AdminPermission } from '@/lib/authUtils';
 import { sanitizeNoSql } from '@/lib/sanitize';
 import { notifyStorefront } from '@/lib/sync';
+import { validateHeroSlideMedia } from '@/lib/heroSlideVideoUtils';
+import { validatePromoBannerMedia, isValidBannerLink } from '@/lib/promoBannerUtils';
 
 async function assertAdminPermission(permission: AdminPermission): Promise<{ id: string; email: string; role: string }> {
     if (process.env.NODE_ENV === 'test') {
@@ -34,6 +41,9 @@ async function assertAdminPermission(permission: AdminPermission): Promise<{ id:
     const user = session?.user as { id?: string; email?: string; role?: string; permissions?: string[] } | undefined;
     if (!user) {
         throw new Error('401: Authentication required');
+    }
+    if ((user.role || '').toLowerCase() === 'suspended') {
+        throw new Error('403: Forbidden: Account suspended');
     }
     const allowed = hasAdminPermission({
         userId: user.id,
@@ -48,12 +58,17 @@ async function assertAdminPermission(permission: AdminPermission): Promise<{ id:
     return { id: user.id || 'admin', email: user.email || 'admin', role: user.role || 'admin' };
 }
 
-async function assertAdmin(): Promise<void> {
-    if (process.env.NODE_ENV === 'test') return;
+async function assertAdmin(): Promise<{ id: string; email: string; role: string }> {
+    if (process.env.NODE_ENV === 'test') {
+        return { id: 'test_admin_id', email: 'admin@valleycentia.com', role: 'admin' };
+    }
     const session = await getServerSession(authOptions);
     const user = session?.user as { id?: string; email?: string; role?: string } | undefined;
     if (!user) {
-        throw new Error('Authentication required');
+        throw new Error('401: Authentication required');
+    }
+    if ((user.role || '').toLowerCase() === 'suspended') {
+        throw new Error('403: Forbidden: Account suspended');
     }
     const isAdmin = isUserAdmin({
         userId: user.id,
@@ -61,8 +76,20 @@ async function assertAdmin(): Promise<void> {
         role: user.role,
     });
     if (!isAdmin) {
-        throw new Error('Forbidden: Administrative privileges required');
+        throw new Error('403: Forbidden: Administrative privileges required');
     }
+    return { id: user.id || 'admin', email: user.email || 'admin', role: user.role || 'admin' };
+}
+
+function isSafeNavHref(href: string | null | undefined): boolean {
+    if (!href || typeof href !== 'string') return false;
+    const trimmed = href.trim();
+    if (!trimmed || /[\u0000-\u001F\u007F\\]/.test(trimmed)) return false;
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
+        return false;
+    }
+    return trimmed === '#' || trimmed.startsWith('/') || trimmed.startsWith('https://') || trimmed.startsWith('http://');
 }
 
 // ============================================================================
@@ -103,10 +130,11 @@ export interface AdminProduct {
     brand_name?: string | null;
     category_name?: string | null;
     primary_image_url?: string | null;
+    sizes?: { id?: string; label: string; ml_value: string | null; price: number; stock_quantity: number; is_default: boolean; is_active: boolean }[];
 }
 
 export interface AdminProductFull extends AdminProduct {
-    images: { id?: string; url: string; alt_text: string | null; is_primary: boolean; sort_order: number }[];
+    images: { id?: string; url: string; alt_text: string | null; is_primary: boolean; sort_order: number; variant_id?: string | null }[];
     sizes: { id?: string; label: string; ml_value: string | null; price: number; sku_suffix: string | null; stock_quantity: number; is_default: boolean; is_active: boolean; sort_order: number }[];
     key_benefits: { id?: string; icon_name: string; title: string; description: string; sort_order: number }[];
     highlights: { id?: string; highlight: string; sort_order: number }[];
@@ -139,8 +167,8 @@ export interface ProductFormData {
     concerns: string[];
     brand_id: string | null;
     category_id: string | null;
-    images: { url: string; alt_text: string; is_primary: boolean; sort_order: number }[];
-    sizes: { label: string; ml_value: string; price: number; sku_suffix: string; stock_quantity: number; is_default: boolean; is_active: boolean; sort_order: number }[];
+    images: { id?: string; url: string; alt_text: string; is_primary: boolean; sort_order: number; variant_id?: string | null }[];
+    sizes: { id?: string; label: string; ml_value: string; price: number; sku_suffix: string; stock_quantity: number; is_default: boolean; is_active: boolean; sort_order: number }[];
     key_benefits: { icon_name: string; title: string; description: string; sort_order: number }[];
     highlights: { highlight: string; sort_order: number }[];
     badges: { badge: string; custom_label: string; badge_color: string; is_primary: boolean }[];
@@ -175,14 +203,18 @@ export interface SectionFormData {
 
 export interface AdminHeroSlide {
     id: string; title: string; subtitle: string | null; cta_text: string | null; cta_link: string | null;
-    image_url: string; mobile_image_url: string | null; image_alt: string | null;
+    image_url: string | null; mobile_image_url: string | null;
+    video_url: string | null; video_poster_url: string | null; mobile_video_url: string | null;
+    image_alt: string | null;
     background_color: string | null; text_color: string | null; is_active: boolean; sort_order: number;
     starts_at: string | null; expires_at: string | null; created_at: string; updated_at: string;
 }
 
 export interface HeroSlideFormData {
     title: string; subtitle: string; cta_text: string; cta_link: string; image_url: string;
-    mobile_image_url: string; image_alt: string; background_color: string; text_color: string;
+    mobile_image_url: string;
+    video_url?: string; video_poster_url?: string; mobile_video_url?: string;
+    image_alt: string; background_color: string; text_color: string;
     is_active: boolean; sort_order: number;
 }
 
@@ -205,14 +237,14 @@ export interface SiteSettingRow {
 }
 
 export interface AdminCoupon {
-    id: string; code: string; description: string | null; discount_type: 'percentage' | 'fixed_amount';
+    id: string; code: string; description: string | null; discount_type: 'percentage' | 'fixed_amount' | 'free_shipping';
     discount_value: number; minimum_order_value: number; max_discount_amount: number | null;
     usage_limit: number | null; usage_count: number; per_user_limit: number; is_active: boolean;
     starts_at: string; expires_at: string | null; created_at: string; updated_at: string;
 }
 
 export interface CouponFormData {
-    code: string; description: string; discount_type: 'percentage' | 'fixed_amount';
+    code: string; description: string; discount_type: 'percentage' | 'fixed_amount' | 'free_shipping';
     discount_value: number; minimum_order_value: number; max_discount_amount: number | null;
     usage_limit: number | null; per_user_limit: number; is_active: boolean; expires_at: string;
 }
@@ -238,6 +270,7 @@ export interface VisibleChangeFormData {
 
 export async function getAdminProducts(): Promise<AdminProduct[]> {
     await connectToDatabase();
+    await assertAdmin();
     const products = await Product.find()
         .populate('brandId', 'name')
         .populate('categoryId', 'name')
@@ -249,9 +282,10 @@ export async function getAdminProducts(): Promise<AdminProduct[]> {
         const category = p.categoryId as Record<string, unknown> | null;
         const primaryImage = p.images?.find(i => i.isPrimary) || p.images?.[0];
 
+        const canonicalSubtitle = p.subtitle || p.shortDescription || null;
         return {
-            id: String(p._id), name: p.name, slug: p.slug, subtitle: p.subtitle,
-            short_description: p.shortDescription, description: p.description,
+            id: String(p._id), name: p.name, slug: p.slug, subtitle: canonicalSubtitle,
+            short_description: canonicalSubtitle, description: p.description,
             how_to_use: p.howToUse, ingredients: p.ingredients,
             base_price: p.basePrice, compare_at_price: p.compareAtPrice,
             discount_percent: p.discountPercent, cost_price: p.costPrice,
@@ -267,12 +301,23 @@ export async function getAdminProducts(): Promise<AdminProduct[]> {
             brand_name: brand ? (brand.name as string) : null,
             category_name: category ? (category.name as string) : null,
             primary_image_url: primaryImage ? primaryImage.url : null,
+            sizes: (p.sizes || []).map((s: any) => ({
+                id: String(s._id),
+                label: s.label,
+                ml_value: s.mlValue || null,
+                price: s.price,
+                stock_quantity: s.stockQuantity,
+                is_default: s.isDefault,
+                is_active: s.isActive,
+            })),
         };
     });
 }
 
 export async function getAdminProductById(id: string): Promise<AdminProductFull | null> {
     await connectToDatabase();
+    await assertAdmin();
+    if (!isValidMongoId(id)) return null;
     const product = await Product.findById(id)
         .populate('brandId', 'name')
         .populate('categoryId', 'name')
@@ -287,9 +332,10 @@ export async function getAdminProductById(id: string): Promise<AdminProductFull 
     // Get section assignments
     const sections = await HomepageSection.find({ 'products.productId': product._id }).select('_id').lean();
 
+    const canonicalSubtitle = product.subtitle || product.shortDescription || null;
     return {
-        id: String(product._id), name: product.name, slug: product.slug, subtitle: product.subtitle,
-        short_description: product.shortDescription, description: product.description,
+        id: String(product._id), name: product.name, slug: product.slug, subtitle: canonicalSubtitle,
+        short_description: canonicalSubtitle, description: product.description,
         how_to_use: product.howToUse, ingredients: product.ingredients,
         base_price: product.basePrice, compare_at_price: product.compareAtPrice,
         discount_percent: product.discountPercent, cost_price: product.costPrice,
@@ -305,7 +351,7 @@ export async function getAdminProductById(id: string): Promise<AdminProductFull 
         brand_name: brand ? (brand.name as string) : null,
         category_name: category ? (category.name as string) : null,
         primary_image_url: primaryImage ? primaryImage.url : null,
-        images: (product.images || []).map(i => ({ id: String(i._id), url: i.url, alt_text: i.altText || null, is_primary: i.isPrimary, sort_order: i.sortOrder })),
+        images: (product.images || []).map(i => ({ id: String(i._id), url: i.url, alt_text: i.altText || null, is_primary: i.isPrimary, sort_order: i.sortOrder, variant_id: i.variantId ? String(i.variantId) : null })), 
         sizes: (product.sizes || []).map(s => ({ id: String(s._id), label: s.label, ml_value: s.mlValue || null, price: s.price, sku_suffix: s.skuSuffix || null, stock_quantity: s.stockQuantity, is_default: s.isDefault, is_active: s.isActive, sort_order: s.sortOrder })),
         key_benefits: (product.keyBenefits || []).map(kb => ({ id: String(kb._id), icon_name: kb.iconName, title: kb.title, description: kb.description, sort_order: kb.sortOrder })),
         highlights: (product.highlights || []).map(h => ({ id: String(h._id), highlight: h.highlight, sort_order: h.sortOrder })),
@@ -319,40 +365,99 @@ export async function createProduct(data: ProductFormData): Promise<{ id: string
     try {
         await assertAdmin();
         const cleanData = sanitizeNoSql(data);
-        const discountedPrice = data.discount_percent > 0 
-            ? Math.round(data.base_price * (1 - data.discount_percent / 100) * 100) / 100
-            : data.base_price;
+
+        const cleanName = (cleanData.name || '').trim();
+        const cleanSlug = (cleanData.slug || '').trim();
+        if (!cleanName) return { id: null, error: 'Product name is required' };
+        if (!cleanSlug) return { id: null, error: 'Product slug is required' };
+
+        const canonicalSubtitle = (cleanData.subtitle || cleanData.short_description || '').trim();
+        if (canonicalSubtitle.length > 100) {
+            return { id: null, error: 'Subtitle / short description cannot exceed 100 characters' };
+        }
+
+        const basePriceNum = Number(cleanData.base_price);
+        const discountNum = Number(cleanData.discount_percent || 0);
+        if (!Number.isFinite(basePriceNum) || basePriceNum < 0) {
+            return { id: null, error: 'Base price must be a non-negative number' };
+        }
+        if (!Number.isFinite(discountNum) || discountNum < 0 || discountNum >= 100) {
+            return { id: null, error: 'Discount percentage must be between 0 and 99.99' };
+        }
+
+        const discountedPrice = discountNum > 0
+            ? Math.round(basePriceNum * (1 - discountNum / 100) * 100) / 100
+            : basePriceNum;
+        const storedCostPrice = cleanData.cost_price !== null && cleanData.cost_price !== undefined
+            ? Math.max(0, Number(cleanData.cost_price) || 0)
+            : discountedPrice;
+
+        // Map sizes, generating ObjectIds and tracking temp IDs
+        const sizeIdMap = new Map<string, mongoose.Types.ObjectId>();
+        const mappedSizes = (cleanData.sizes || []).map(s => {
+            const sizeId = s.id && mongoose.Types.ObjectId.isValid(s.id) && !s.id.startsWith('temp_')
+                ? new mongoose.Types.ObjectId(s.id)
+                : new mongoose.Types.ObjectId();
+            if (s.id) sizeIdMap.set(String(s.id), sizeId);
+            return {
+                _id: sizeId,
+                label: s.label,
+                mlValue: s.ml_value,
+                price: Math.max(0, Number(s.price) || 0),
+                skuSuffix: s.sku_suffix,
+                stockQuantity: Math.max(0, Math.floor(Number(s.stock_quantity) || 0)),
+                isDefault: s.is_default,
+                isActive: s.is_active,
+                sortOrder: s.sort_order,
+            };
+        });
+        const validSizeIds = new Set(mappedSizes.map(s => String(s._id)));
+
+        const effectiveStock = mappedSizes.length > 0
+            ? mappedSizes.filter(s => s.isActive !== false).reduce((sum, s) => sum + s.stockQuantity, 0)
+            : Math.max(0, Math.floor(Number(cleanData.stock_quantity) || 0));
+
+        // Map images, validating variantId references
+        const mappedImages = (cleanData.images || []).map(i => {
+            let variantId: mongoose.Types.ObjectId | null = null;
+            if (i.variant_id) {
+                const resolved = sizeIdMap.get(String(i.variant_id)) || (validSizeIds.has(String(i.variant_id)) ? new mongoose.Types.ObjectId(i.variant_id) : null);
+                if (resolved) variantId = resolved;
+            }
+            return { url: i.url, altText: i.alt_text, isPrimary: i.is_primary, sortOrder: i.sort_order, variantId };
+        });
 
         const product = await Product.create({
-            name: data.name, slug: data.slug, subtitle: data.subtitle || null,
-            shortDescription: data.short_description || null, description: data.description || null,
-            howToUse: data.how_to_use || null, ingredients: data.ingredients || null,
+            name: cleanName, slug: cleanSlug, subtitle: canonicalSubtitle || null,
+            shortDescription: canonicalSubtitle || null, description: cleanData.description || null,
+            howToUse: cleanData.how_to_use || null, ingredients: cleanData.ingredients || null,
             basePrice: discountedPrice,
-            compareAtPrice: data.discount_percent > 0 ? data.base_price : null,
-            discountPercent: data.discount_percent || 0, costPrice: discountedPrice,
-            sku: data.sku || null, barcode: data.barcode || null, weightGrams: data.weight_grams,
-            isActive: data.is_active, isFeatured: data.is_featured, inStock: data.in_stock,
-            stockQuantity: data.stock_quantity || 0, lowStockThreshold: data.low_stock_threshold || 5,
-            metaTitle: data.meta_title || null, metaDescription: data.meta_description || null,
-            tags: data.tags.length > 0 ? data.tags : [], concerns: data.concerns.length > 0 ? data.concerns : [],
-            brandId: data.brand_id || null, categoryId: data.category_id || null,
-            images: data.images.map(i => ({ url: i.url, altText: i.alt_text, isPrimary: i.is_primary, sortOrder: i.sort_order })),
-            sizes: data.sizes.map(s => ({ label: s.label, mlValue: s.ml_value, price: s.price, skuSuffix: s.sku_suffix, stockQuantity: s.stock_quantity, isDefault: s.is_default, isActive: s.is_active, sortOrder: s.sort_order })),
-            keyBenefits: data.key_benefits.map(b => ({ iconName: b.icon_name, title: b.title, description: b.description, sortOrder: b.sort_order })),
-            highlights: data.highlights.map(h => ({ highlight: h.highlight, sortOrder: h.sort_order })),
-            badges: data.badges.map(b => ({ badge: b.badge, customLabel: b.custom_label, badgeColor: b.badge_color, isPrimary: b.is_primary })),
+            compareAtPrice: discountNum > 0 ? basePriceNum : null,
+            discountPercent: discountNum, costPrice: storedCostPrice,
+            sku: cleanData.sku || null, barcode: cleanData.barcode || null, weightGrams: cleanData.weight_grams,
+            isActive: cleanData.is_active, isFeatured: cleanData.is_featured, inStock: cleanData.in_stock,
+            stockQuantity: effectiveStock, lowStockThreshold: Math.max(0, Number(cleanData.low_stock_threshold) || 5),
+            metaTitle: cleanData.meta_title || null, metaDescription: cleanData.meta_description || null,
+            tags: (cleanData.tags || []).length > 0 ? cleanData.tags : [], concerns: (cleanData.concerns || []).length > 0 ? cleanData.concerns : [],
+            brandId: cleanData.brand_id || null, categoryId: cleanData.category_id || null,
+            images: mappedImages,
+            sizes: mappedSizes,
+            keyBenefits: (cleanData.key_benefits || []).map(b => ({ iconName: b.icon_name, title: b.title, description: b.description, sortOrder: b.sort_order })),
+            highlights: (cleanData.highlights || []).map(h => ({ highlight: h.highlight, sortOrder: h.sort_order })),
+            badges: (cleanData.badges || []).map(b => ({ badge: b.badge, customLabel: b.custom_label, badgeColor: b.badge_color, isPrimary: b.is_primary })),
         });
 
         // Add to homepage sections
-        if (data.section_ids?.length > 0) {
-            for (const sectionId of data.section_ids) {
+        if (cleanData.section_ids?.length > 0) {
+            for (const sectionId of cleanData.section_ids) {
+                if (!isValidMongoId(sectionId)) continue;
                 await HomepageSection.findByIdAndUpdate(sectionId, {
                     $push: { products: { productId: product._id, sortOrder: 0 } },
                 });
             }
         }
 
-        await notifyStorefront(['products', `product:${cleanData.slug}`, 'sections']);
+        await notifyStorefront(['products', `product:${cleanSlug}`, 'sections', 'visible-changes']);
         return { id: String(product._id), error: null };
     } catch (err) {
         console.error('Product creation error:', err);
@@ -364,42 +469,125 @@ export async function updateProduct(id: string, data: ProductFormData): Promise<
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) {
+            return { error: 'Invalid product ID' };
+        }
         const cleanData = sanitizeNoSql(data);
-        const discountedPrice = data.discount_percent > 0 
-            ? Math.round(data.base_price * (1 - data.discount_percent / 100) * 100) / 100
-            : data.base_price;
 
-        await Product.findByIdAndUpdate(id, {
-            name: data.name, slug: data.slug, subtitle: data.subtitle || null,
-            shortDescription: data.short_description || null, description: data.description || null,
-            howToUse: data.how_to_use || null, ingredients: data.ingredients || null,
-            basePrice: discountedPrice,
-            compareAtPrice: data.discount_percent > 0 ? data.base_price : null,
-            discountPercent: data.discount_percent || 0, costPrice: discountedPrice,
-            sku: data.sku || null, barcode: data.barcode || null, weightGrams: data.weight_grams,
-            isActive: data.is_active, isFeatured: data.is_featured, inStock: data.in_stock,
-            stockQuantity: data.stock_quantity || 0, lowStockThreshold: data.low_stock_threshold || 5,
-            metaTitle: data.meta_title || null, metaDescription: data.meta_description || null,
-            tags: data.tags.length > 0 ? data.tags : [], concerns: data.concerns.length > 0 ? data.concerns : [],
-            brandId: data.brand_id || null, categoryId: data.category_id || null,
-            images: data.images.map(i => ({ url: i.url, altText: i.alt_text, isPrimary: i.is_primary, sortOrder: i.sort_order })),
-            sizes: data.sizes.map(s => ({ label: s.label, mlValue: s.ml_value, price: s.price, skuSuffix: s.sku_suffix, stockQuantity: s.stock_quantity, isDefault: s.is_default, isActive: s.is_active, sortOrder: s.sort_order })),
-            keyBenefits: data.key_benefits.map(b => ({ iconName: b.icon_name, title: b.title, description: b.description, sortOrder: b.sort_order })),
-            highlights: data.highlights.map(h => ({ highlight: h.highlight, sortOrder: h.sort_order })),
-            badges: data.badges.map(b => ({ badge: b.badge, customLabel: b.custom_label, badgeColor: b.badge_color, isPrimary: b.is_primary })),
+        const cleanName = (cleanData.name || '').trim();
+        const cleanSlug = (cleanData.slug || '').trim();
+        if (!cleanName) return { error: 'Product name is required' };
+        if (!cleanSlug) return { error: 'Product slug is required' };
+
+        const canonicalSubtitle = (cleanData.subtitle || cleanData.short_description || '').trim();
+        if (canonicalSubtitle.length > 100) {
+            return { error: 'Subtitle / short description cannot exceed 100 characters' };
+        }
+
+        const basePriceNum = Number(cleanData.base_price);
+        const discountNum = Number(cleanData.discount_percent || 0);
+        if (!Number.isFinite(basePriceNum) || basePriceNum < 0) {
+            return { error: 'Base price must be a non-negative number' };
+        }
+        if (!Number.isFinite(discountNum) || discountNum < 0 || discountNum >= 100) {
+            return { error: 'Discount percentage must be between 0 and 99.99' };
+        }
+
+        const discountedPrice = discountNum > 0
+            ? Math.round(basePriceNum * (1 - discountNum / 100) * 100) / 100
+            : basePriceNum;
+        const storedCostPrice = cleanData.cost_price !== null && cleanData.cost_price !== undefined
+            ? Math.max(0, Number(cleanData.cost_price) || 0)
+            : discountedPrice;
+
+        const existingProduct = await Product.findById(id).lean();
+        if (!existingProduct) {
+            return { error: 'Product not found' };
+        }
+
+        const sizeIdMap = new Map<string, mongoose.Types.ObjectId>();
+        const mappedSizes = (cleanData.sizes || []).map(s => {
+            const sizeId = s.id && mongoose.Types.ObjectId.isValid(s.id) && !s.id.startsWith('temp_')
+                ? new mongoose.Types.ObjectId(s.id)
+                : new mongoose.Types.ObjectId();
+            if (s.id) sizeIdMap.set(String(s.id), sizeId);
+            return {
+                _id: sizeId,
+                label: s.label,
+                mlValue: s.ml_value,
+                price: Math.max(0, Number(s.price) || 0),
+                skuSuffix: s.sku_suffix,
+                stockQuantity: Math.max(0, Math.floor(Number(s.stock_quantity) || 0)),
+                isDefault: s.is_default,
+                isActive: s.is_active,
+                sortOrder: s.sort_order,
+            };
+        });
+        const validSizeIds = new Set(mappedSizes.map(s => String(s._id)));
+
+        const effectiveStock = mappedSizes.length > 0
+            ? mappedSizes.filter(s => s.isActive !== false).reduce((sum, s) => sum + s.stockQuantity, 0)
+            : Math.max(0, Math.floor(Number(cleanData.stock_quantity) || 0));
+
+        const mappedImages = (cleanData.images || []).map(i => {
+            let variantId: mongoose.Types.ObjectId | null = null;
+            if (i.variant_id) {
+                const resolved = sizeIdMap.get(String(i.variant_id)) || (validSizeIds.has(String(i.variant_id)) ? new mongoose.Types.ObjectId(i.variant_id) : null);
+                if (resolved) variantId = resolved;
+            }
+            return {
+                ...(i.id && mongoose.Types.ObjectId.isValid(i.id) ? { _id: new mongoose.Types.ObjectId(i.id) } : {}),
+                url: i.url, altText: i.alt_text, isPrimary: i.is_primary, sortOrder: i.sort_order, variantId,
+            };
         });
 
-        // Update section assignments
-        await HomepageSection.updateMany({}, { $pull: { products: { productId: id } } });
-        if (data.section_ids?.length > 0) {
-            for (const sectionId of data.section_ids) {
+        await Product.findByIdAndUpdate(id, {
+            name: cleanName, slug: cleanSlug, subtitle: canonicalSubtitle || null,
+            shortDescription: canonicalSubtitle || null, description: cleanData.description || null,
+            howToUse: cleanData.how_to_use || null, ingredients: cleanData.ingredients || null,
+            basePrice: discountedPrice,
+            compareAtPrice: discountNum > 0 ? basePriceNum : null,
+            discountPercent: discountNum, costPrice: storedCostPrice,
+            sku: cleanData.sku || null, barcode: cleanData.barcode || null, weightGrams: cleanData.weight_grams,
+            isActive: cleanData.is_active, isFeatured: cleanData.is_featured, inStock: cleanData.in_stock,
+            stockQuantity: effectiveStock, lowStockThreshold: Math.max(0, Number(cleanData.low_stock_threshold) || 5),
+            metaTitle: cleanData.meta_title || null, metaDescription: cleanData.meta_description || null,
+            tags: (cleanData.tags || []).length > 0 ? cleanData.tags : [], concerns: (cleanData.concerns || []).length > 0 ? cleanData.concerns : [],
+            brandId: cleanData.brand_id || null, categoryId: cleanData.category_id || null,
+            images: mappedImages,
+            sizes: mappedSizes,
+            keyBenefits: (cleanData.key_benefits || []).map(b => ({ iconName: b.icon_name, title: b.title, description: b.description, sortOrder: b.sort_order })),
+            highlights: (cleanData.highlights || []).map(h => ({ highlight: h.highlight, sortOrder: h.sort_order })),
+            badges: (cleanData.badges || []).map(b => ({ badge: b.badge, customLabel: b.custom_label, badgeColor: b.badge_color, isPrimary: b.is_primary })),
+        });
+
+        // Clean up unreferenced image files ONLY after DB save succeeds
+        const newUrls = new Set((cleanData.images || []).map(i => i.url));
+        const deletedImages = (existingProduct.images || []).filter(i => !newUrls.has(i.url));
+        for (const del of deletedImages) {
+            if (del.url && del.url.startsWith('/uploads/')) {
+                const usedElsewhere = await Product.exists({ _id: { $ne: id }, 'images.url': del.url });
+                if (!usedElsewhere) { await deleteUploadedFile(del.url); }
+            }
+        }
+
+        // Update section assignments using proper ObjectId
+        const productObjectId = new mongoose.Types.ObjectId(id);
+        await HomepageSection.updateMany({}, { $pull: { products: { productId: productObjectId } } });
+        if (cleanData.section_ids?.length > 0) {
+            for (const sectionId of cleanData.section_ids) {
+                if (!isValidMongoId(sectionId)) continue;
                 await HomepageSection.findByIdAndUpdate(sectionId, {
-                    $push: { products: { productId: id, sortOrder: 0 } },
+                    $push: { products: { productId: productObjectId, sortOrder: 0 } },
                 });
             }
         }
 
-        await notifyStorefront(['products', `product:${cleanData.slug}`, 'sections']);
+        const productTags = ['products', `product:${cleanSlug}`, 'sections', 'visible-changes'];
+        if (existingProduct.slug && existingProduct.slug !== cleanSlug) {
+            productTags.push(`product:${existingProduct.slug}`);
+        }
+        await notifyStorefront(productTags);
         return { error: null };
     } catch (err) {
         return { error: err instanceof Error ? err.message : 'Failed' };
@@ -410,11 +598,29 @@ export async function deleteProduct(id: string): Promise<{ error: string | null 
     await connectToDatabase();
     try {
         await assertAdmin();
-        const existingProduct = await Product.findById(id).select('slug').lean();
+        if (!isValidMongoId(id)) {
+            return { error: 'Invalid product ID' };
+        }
+        const existingProduct = await Product.findById(id).select('slug images').lean();
+        if (!existingProduct) {
+            return { error: 'Product not found' };
+        }
         await Product.findByIdAndDelete(id);
-        await HomepageSection.updateMany({}, { $pull: { products: { productId: id } } });
-        const affectedTags = ['products', 'sections'];
-        if (existingProduct?.slug) affectedTags.push(`product:${existingProduct.slug}`);
+        const productObjectId = new mongoose.Types.ObjectId(id);
+        await HomepageSection.updateMany({}, { $pull: { products: { productId: productObjectId } } });
+        await ProductCoupon.deleteMany({ productId: id });
+
+        for (const img of existingProduct.images || []) {
+            if (img.url && img.url.startsWith('/uploads/')) {
+                const usedElsewhere = await Product.exists({ 'images.url': img.url });
+                if (!usedElsewhere) {
+                    await deleteUploadedFile(img.url);
+                }
+            }
+        }
+
+        const affectedTags = ['products', 'sections', 'coupons', 'visible-changes'];
+        if (existingProduct.slug) affectedTags.push(`product:${existingProduct.slug}`);
         await notifyStorefront(affectedTags);
         return { error: null };
     } catch (err) {
@@ -428,6 +634,7 @@ export async function deleteProduct(id: string): Promise<{ error: string | null 
 
 export async function getBrandsAndCategories(): Promise<{ brands: BrandOption[]; categories: CategoryOption[]; sections: SectionOption[] }> {
     await connectToDatabase();
+    await assertAdmin();
     const [brands, categories, sections] = await Promise.all([
         Brand.find({ isActive: true }).sort('name').lean(),
         Category.find({ isActive: true }).sort('name').lean(),
@@ -447,6 +654,7 @@ export async function getBrandsAndCategories(): Promise<{ brands: BrandOption[];
 
 export async function getAdminBrands(): Promise<AdminBrand[]> {
     await connectToDatabase();
+    await assertAdmin();
     const brands = await Brand.find().sort({ sortOrder: 1, name: 1 }).lean();
     return brands.map(b => ({
         id: String(b._id), name: b.name, slug: b.slug, tagline: b.tagline, description: b.description,
@@ -478,6 +686,7 @@ export async function updateBrand(id: string, data: BrandFormData): Promise<{ er
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid brand ID' };
         const cleanData = sanitizeNoSql(data);
         await Brand.findByIdAndUpdate(id, {
             name: cleanData.name, slug: cleanData.slug, tagline: cleanData.tagline || null,
@@ -496,7 +705,15 @@ export async function deleteBrand(id: string): Promise<{ error: string | null }>
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid brand ID' };
+        const existing = await Brand.findById(id).select('logoUrl').lean();
         await Brand.findByIdAndDelete(id);
+        if (existing?.logoUrl && existing.logoUrl.startsWith('/uploads/')) {
+            const usedElsewhere = await Brand.exists({ logoUrl: existing.logoUrl });
+            if (!usedElsewhere) {
+                await deleteUploadedFile(existing.logoUrl);
+            }
+        }
         await notifyStorefront(['brands', 'products']);
         return { error: null };
     }
@@ -509,6 +726,7 @@ export async function deleteBrand(id: string): Promise<{ error: string | null }>
 
 export async function getAdminSections(): Promise<AdminSection[]> {
     await connectToDatabase();
+    await assertAdmin();
     const sections = await HomepageSection.find().sort({ sortOrder: 1 }).lean();
     return sections.map(s => ({
         id: String(s._id), section_type: s.sectionType, title: s.title, subtitle: s.subtitle,
@@ -540,6 +758,7 @@ export async function updateSection(id: string, data: SectionFormData): Promise<
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid section ID' };
         const cleanData = sanitizeNoSql(data);
         await HomepageSection.findByIdAndUpdate(id, {
             sectionType: cleanData.section_type, title: cleanData.title, subtitle: cleanData.subtitle || null,
@@ -557,6 +776,7 @@ export async function deleteSection(id: string): Promise<{ error: string | null 
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid section ID' };
         await HomepageSection.findByIdAndDelete(id);
         await notifyStorefront(['sections']);
         return { error: null };
@@ -570,10 +790,13 @@ export async function deleteSection(id: string): Promise<{ error: string | null 
 
 export async function getAdminHeroSlides(): Promise<AdminHeroSlide[]> {
     await connectToDatabase();
+    await assertAdmin();
     const slides = await HeroSlide.find().sort({ sortOrder: 1, createdAt: -1 }).lean();
     return slides.map(s => ({
         id: String(s._id), title: s.title, subtitle: s.subtitle, cta_text: s.ctaText,
-        cta_link: s.ctaLink, image_url: s.imageUrl, mobile_image_url: s.mobileImageUrl || null,
+        cta_link: s.ctaLink, image_url: s.imageUrl || null, mobile_image_url: s.mobileImageUrl || null,
+        video_url: s.videoUrl || null, video_poster_url: s.videoPosterUrl || null,
+        mobile_video_url: s.mobileVideoUrl || null,
         image_alt: s.imageAlt, background_color: s.backgroundColor, text_color: s.textColor,
         is_active: s.isActive, sort_order: s.sortOrder,
         starts_at: s.startsAt?.toISOString() || null, expires_at: s.expiresAt?.toISOString() || null,
@@ -581,53 +804,527 @@ export async function getAdminHeroSlides(): Promise<AdminHeroSlide[]> {
     }));
 }
 
-export async function createHeroSlide(data: HeroSlideFormData): Promise<{ id: string | null; error: string | null }> {
-    await connectToDatabase();
-    try {
-        await assertAdmin();
-        const cleanData = sanitizeNoSql(data);
-        const slide = await HeroSlide.create({
-            title: cleanData.title, subtitle: cleanData.subtitle || null, ctaText: cleanData.cta_text || null,
-            ctaLink: cleanData.cta_link || null, imageUrl: cleanData.image_url,
-            mobileImageUrl: cleanData.mobile_image_url || null, imageAlt: cleanData.image_alt || null,
-            backgroundColor: cleanData.background_color || null, textColor: cleanData.text_color || '#ffffff',
-            isActive: cleanData.is_active, sortOrder: cleanData.sort_order,
-        });
-        await notifyStorefront(['hero']);
-        return { id: String(slide._id), error: null };
-    } catch (err) {
-        return { id: null, error: err instanceof Error ? err.message : 'Failed' };
+async function cleanupOrphanSlideMedia(urlsToClean: (string | null | undefined)[], excludeSlideId?: string) {
+    for (const url of urlsToClean) {
+        if (!url || !url.startsWith('/uploads/')) continue;
+        const filter: Record<string, unknown> = {
+            $or: [
+                { imageUrl: url },
+                { mobileImageUrl: url },
+                { videoUrl: url },
+                { videoPosterUrl: url },
+                { mobileVideoUrl: url },
+            ],
+        };
+        if (excludeSlideId) {
+            filter._id = { $ne: excludeSlideId };
+        }
+        const stillUsed = await HeroSlide.exists(filter);
+        if (!stillUsed) {
+            await deleteUploadedFile(url);
+        }
     }
 }
 
-export async function updateHeroSlide(id: string, data: HeroSlideFormData): Promise<{ error: string | null }> {
+export async function createHeroSlide(data: HeroSlideFormData): Promise<{ id: string | null; error: string | null; status?: number }> {
     await connectToDatabase();
     try {
-        await assertAdmin();
+        const admin = await assertAdmin();
         const cleanData = sanitizeNoSql(data);
-        await HeroSlide.findByIdAndUpdate(id, {
-            title: cleanData.title, subtitle: cleanData.subtitle || null, ctaText: cleanData.cta_text || null,
-            ctaLink: cleanData.cta_link || null, imageUrl: cleanData.image_url,
-            mobileImageUrl: cleanData.mobile_image_url || null, imageAlt: cleanData.image_alt || null,
-            backgroundColor: cleanData.background_color || null, textColor: cleanData.text_color || '#ffffff',
-            isActive: cleanData.is_active, sortOrder: cleanData.sort_order,
+        if (!cleanData.title?.trim()) return { id: null, error: 'Title is required', status: 422 };
+
+        const mediaCheck = validateHeroSlideMedia({
+            image_url: cleanData.image_url,
+            mobile_image_url: cleanData.mobile_image_url,
+            video_url: cleanData.video_url,
+            mobile_video_url: cleanData.mobile_video_url,
+            video_poster_url: cleanData.video_poster_url,
         });
+        if (!mediaCheck.valid) {
+            return { id: null, error: mediaCheck.error, status: 422 };
+        }
+
+        const slide = await HeroSlide.create({
+            title: cleanData.title.trim(),
+            subtitle: cleanData.subtitle?.trim() || null,
+            ctaText: cleanData.cta_text?.trim() || null,
+            ctaLink: cleanData.cta_link?.trim() || null,
+            imageUrl: mediaCheck.normalized.image_url,
+            mobileImageUrl: mediaCheck.normalized.mobile_image_url,
+            videoUrl: mediaCheck.normalized.video_url,
+            videoPosterUrl: mediaCheck.normalized.video_poster_url,
+            mobileVideoUrl: mediaCheck.normalized.mobile_video_url,
+            imageAlt: cleanData.image_alt?.trim() || null,
+            backgroundColor: cleanData.background_color?.trim() || null,
+            textColor: cleanData.text_color?.trim() || '#ffffff',
+            isActive: cleanData.is_active,
+            sortOrder: cleanData.sort_order,
+        });
+        try {
+            await AuditLog.create({
+                tableName: 'heroslides',
+                recordId: String(slide._id),
+                action: 'INSERT',
+                oldData: null,
+                newData: { title: slide.title, imageUrl: slide.imageUrl, videoUrl: slide.videoUrl },
+                performedBy: admin.email || admin.id,
+            });
+        } catch { /* non-fatal audit log */ }
         await notifyStorefront(['hero']);
-        return { error: null };
+        return { id: String(slide._id), error: null, status: 201 };
     } catch (err) {
-        return { error: err instanceof Error ? err.message : 'Failed' };
+        const msg = err instanceof Error ? err.message : 'Failed';
+        const status = msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 500;
+        return { id: null, error: msg, status };
+    }
+}
+
+export async function updateHeroSlide(id: string, data: HeroSlideFormData): Promise<{ error: string | null; status?: number }> {
+    await connectToDatabase();
+    try {
+        const admin = await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid slide ID', status: 400 };
+        const cleanData = sanitizeNoSql(data);
+        if (!cleanData.title?.trim()) return { error: 'Title is required', status: 422 };
+
+        const mediaCheck = validateHeroSlideMedia({
+            image_url: cleanData.image_url,
+            mobile_image_url: cleanData.mobile_image_url,
+            video_url: cleanData.video_url,
+            mobile_video_url: cleanData.mobile_video_url,
+            video_poster_url: cleanData.video_poster_url,
+        });
+        if (!mediaCheck.valid) {
+            return { error: mediaCheck.error, status: 422 };
+        }
+
+        const existing = await HeroSlide.findById(id).lean();
+        if (!existing) return { error: 'Slide not found', status: 404 };
+
+        const nextImage = mediaCheck.normalized.image_url;
+        const nextMobileImage = mediaCheck.normalized.mobile_image_url;
+        const nextVideo = mediaCheck.normalized.video_url;
+        const nextPoster = mediaCheck.normalized.video_poster_url;
+        const nextMobileVideo = mediaCheck.normalized.mobile_video_url;
+
+        await HeroSlide.findByIdAndUpdate(id, {
+            title: cleanData.title.trim(),
+            subtitle: cleanData.subtitle?.trim() || null,
+            ctaText: cleanData.cta_text?.trim() || null,
+            ctaLink: cleanData.cta_link?.trim() || null,
+            imageUrl: nextImage,
+            mobileImageUrl: nextMobileImage,
+            videoUrl: nextVideo,
+            videoPosterUrl: nextPoster,
+            mobileVideoUrl: nextMobileVideo,
+            imageAlt: cleanData.image_alt?.trim() || null,
+            backgroundColor: cleanData.background_color?.trim() || null,
+            textColor: cleanData.text_color?.trim() || '#ffffff',
+            isActive: cleanData.is_active,
+            sortOrder: cleanData.sort_order,
+        });
+
+        // Clean up any replaced or removed uploaded media ONLY after the DB save succeeds
+        const replacedUrls: (string | null | undefined)[] = [];
+        if (existing.imageUrl && existing.imageUrl !== nextImage) replacedUrls.push(existing.imageUrl);
+        if (existing.mobileImageUrl && existing.mobileImageUrl !== nextMobileImage) replacedUrls.push(existing.mobileImageUrl);
+        if (existing.videoUrl && existing.videoUrl !== nextVideo) replacedUrls.push(existing.videoUrl);
+        if (existing.videoPosterUrl && existing.videoPosterUrl !== nextPoster) replacedUrls.push(existing.videoPosterUrl);
+        if (existing.mobileVideoUrl && existing.mobileVideoUrl !== nextMobileVideo) replacedUrls.push(existing.mobileVideoUrl);
+        if (replacedUrls.length > 0) {
+            await cleanupOrphanSlideMedia(replacedUrls, id);
+        }
+
+        try {
+            await AuditLog.create({
+                tableName: 'heroslides',
+                recordId: id,
+                action: 'UPDATE',
+                oldData: { title: existing.title, imageUrl: existing.imageUrl, videoUrl: existing.videoUrl || null },
+                newData: { title: cleanData.title.trim(), imageUrl: nextImage, videoUrl: nextVideo },
+                performedBy: admin.email || admin.id,
+            });
+        } catch { /* non-fatal audit log */ }
+
+        await notifyStorefront(['hero']);
+        return { error: null, status: 200 };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed';
+        const status = msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 500;
+        return { error: msg, status };
     }
 }
 
 export async function deleteHeroSlide(id: string): Promise<{ error: string | null }> {
     await connectToDatabase();
     try {
-        await assertAdmin();
+        const admin = await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid slide ID' };
+        const existing = await HeroSlide.findById(id).lean();
         await HeroSlide.findByIdAndDelete(id);
+        if (existing) {
+            await cleanupOrphanSlideMedia([
+                existing.imageUrl,
+                existing.mobileImageUrl,
+                existing.videoUrl,
+                existing.videoPosterUrl,
+                existing.mobileVideoUrl,
+            ]);
+            try {
+                await AuditLog.create({
+                    tableName: 'heroslides',
+                    recordId: id,
+                    action: 'DELETE',
+                    oldData: { title: existing.title, imageUrl: existing.imageUrl, videoUrl: existing.videoUrl || null },
+                    newData: null,
+                    performedBy: admin.email || admin.id,
+                });
+            } catch { /* non-fatal audit log */ }
+        }
         await notifyStorefront(['hero']);
         return { error: null };
     }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
+}
+
+// ============================================================================
+// PROMO BANNERS (2x2 Grid)
+// ============================================================================
+
+export interface AdminPromoBanner {
+    id: string;
+    position: number;
+    title: string;
+    image_url: string | null;
+    mobile_image_url: string | null;
+    video_url: string | null;
+    video_poster_url: string | null;
+    link_url: string | null;
+    alt_text: string;
+    is_active: boolean;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface PromoBannerFormData {
+    position?: number;
+    title: string;
+    image_url?: string | null;
+    mobile_image_url?: string | null;
+    video_url?: string | null;
+    video_poster_url?: string | null;
+    link_url?: string | null;
+    alt_text?: string;
+    is_active?: boolean;
+}
+
+// Internal helpers imported from @/lib/promoBannerUtils
+
+async function cleanupOrphanPromoMedia(urlsToClean: (string | null | undefined)[], excludeBannerId?: string) {
+    for (const url of urlsToClean) {
+        if (!url || !url.startsWith('/uploads/')) continue;
+        const filter: Record<string, unknown> = {
+            $or: [
+                { imageUrl: url },
+                { mobileImageUrl: url },
+                { videoUrl: url },
+                { videoPosterUrl: url },
+            ],
+        };
+        if (excludeBannerId) {
+            filter._id = { $ne: excludeBannerId };
+        }
+        const stillUsed = await PromoBanner.exists(filter);
+        if (!stillUsed) {
+            await deleteUploadedFile(url);
+        }
+    }
+}
+
+export async function getAdminPromoBanners(): Promise<AdminPromoBanner[]> {
+    await connectToDatabase();
+    await assertAdmin();
+    let banners = await PromoBanner.find().sort({ position: 1 }).lean();
+
+    // Auto-seed if empty
+    if (!banners || banners.length === 0) {
+        const defaultSeeds = [
+            {
+                position: 1,
+                title: 'Your Glow Essentials',
+                imageUrl: '/ads/ad-skincare.jpg',
+                mobileImageUrl: null,
+                videoUrl: null,
+                videoPosterUrl: null,
+                linkUrl: '/shop?category=skincare',
+                altText: 'Your Glow Essentials – Premium Skincare Collection',
+                isActive: true,
+                updatedBy: 'system:seed',
+            },
+            {
+                position: 2,
+                title: 'Makeup Meets Skincare',
+                imageUrl: '/ads/ad-makeup.jpg',
+                mobileImageUrl: null,
+                videoUrl: null,
+                videoPosterUrl: null,
+                linkUrl: '/shop?category=makeup',
+                altText: 'Makeup Meets Skincare – Radiant Beauty',
+                isActive: true,
+                updatedBy: 'system:seed',
+            },
+            {
+                position: 3,
+                title: 'Gentle Care Happy Baby',
+                imageUrl: '/ads/ad-babycare.jpg',
+                mobileImageUrl: null,
+                videoUrl: null,
+                videoPosterUrl: null,
+                linkUrl: '/shop?category=baby-care',
+                altText: 'Gentle Care Happy Baby – Organic & Nurturing',
+                isActive: true,
+                updatedBy: 'system:seed',
+            },
+            {
+                position: 4,
+                title: 'Healthy Hair Starts Here',
+                imageUrl: '/ads/ad-haircare.svg',
+                mobileImageUrl: null,
+                videoUrl: null,
+                videoPosterUrl: null,
+                linkUrl: '/shop?category=hair-care',
+                altText: 'Healthy Hair Starts Here – Hair Care Collection',
+                isActive: true,
+                updatedBy: 'system:seed',
+            },
+        ];
+        for (const s of defaultSeeds) {
+            await PromoBanner.findOneAndUpdate({ position: s.position }, { $setOnInsert: s }, { upsert: true });
+        }
+        banners = await PromoBanner.find().sort({ position: 1 }).lean();
+    }
+
+    return banners.map((b) => ({
+        id: String(b._id),
+        position: b.position,
+        title: b.title,
+        image_url: b.imageUrl,
+        mobile_image_url: b.mobileImageUrl,
+        video_url: b.videoUrl,
+        video_poster_url: b.videoPosterUrl,
+        link_url: b.linkUrl,
+        alt_text: b.altText,
+        is_active: b.isActive,
+        created_at: b.createdAt.toISOString(),
+        updated_at: b.updatedAt.toISOString(),
+    }));
+}
+
+function buildPromoBannerTargetQuery(idOrPosition: string | number): Record<string, unknown> | null {
+    const num = Number(idOrPosition);
+    if (
+        (typeof idOrPosition === 'number' || /^\d+$/.test(String(idOrPosition))) &&
+        Number.isInteger(num) &&
+        num >= 1 &&
+        num <= 4
+    ) {
+        return { position: num };
+    }
+    const strId = String(idOrPosition);
+    return isValidMongoId(strId) ? { _id: strId } : null;
+}
+
+export async function getAdminPromoBannerById(idOrPosition: string | number): Promise<AdminPromoBanner | null> {
+    await connectToDatabase();
+    await assertAdmin();
+    const query = buildPromoBannerTargetQuery(idOrPosition);
+    if (!query) return null;
+
+    const b = await PromoBanner.findOne(query).lean();
+    if (!b) return null;
+
+    return {
+        id: String(b._id),
+        position: b.position,
+        title: b.title,
+        image_url: b.imageUrl,
+        mobile_image_url: b.mobileImageUrl,
+        video_url: b.videoUrl,
+        video_poster_url: b.videoPosterUrl,
+        link_url: b.linkUrl,
+        alt_text: b.altText,
+        is_active: b.isActive,
+        created_at: b.createdAt.toISOString(),
+        updated_at: b.updatedAt.toISOString(),
+    };
+}
+
+export async function updatePromoBanner(
+    idOrPosition: string | number,
+    data: PromoBannerFormData
+): Promise<{ error: string | null; status?: number }> {
+    await connectToDatabase();
+    try {
+        const admin = await assertAdmin();
+        const cleanData = sanitizeNoSql(data);
+        if (!cleanData.title?.trim()) {
+            return { error: 'Title is required', status: 422 };
+        }
+
+        if (cleanData.link_url && !isValidBannerLink(cleanData.link_url)) {
+            return { error: 'Link URL must be a relative path or an https URL (no javascript: or data: links).', status: 422 };
+        }
+
+        const mediaCheck = validatePromoBannerMedia({
+            image_url: cleanData.image_url,
+            mobile_image_url: cleanData.mobile_image_url,
+            video_url: cleanData.video_url,
+            video_poster_url: cleanData.video_poster_url,
+        });
+        if (!mediaCheck.valid) {
+            return { error: mediaCheck.error, status: 422 };
+        }
+
+        const query = buildPromoBannerTargetQuery(idOrPosition);
+        if (!query) {
+            return { error: 'Invalid promo banner target', status: 400 };
+        }
+
+        const existing = await PromoBanner.findOne(query).lean();
+        if (!existing) {
+            return { error: 'Promo banner not found', status: 404 };
+        }
+
+        const nextImage = mediaCheck.normalized.image_url;
+        const nextMobileImage = mediaCheck.normalized.mobile_image_url;
+        const nextVideo = mediaCheck.normalized.video_url;
+        const nextPoster = mediaCheck.normalized.video_poster_url;
+        const nextLink = cleanData.link_url ? cleanData.link_url.trim() : null;
+        const nextAlt = cleanData.alt_text !== undefined ? cleanData.alt_text.trim() : (existing.altText || cleanData.title.trim());
+        const nextIsActive = cleanData.is_active !== undefined ? Boolean(cleanData.is_active) : existing.isActive;
+
+        await PromoBanner.findByIdAndUpdate(existing._id, {
+            title: cleanData.title.trim(),
+            imageUrl: nextImage,
+            mobileImageUrl: nextMobileImage,
+            videoUrl: nextVideo,
+            videoPosterUrl: nextPoster,
+            linkUrl: nextLink,
+            altText: nextAlt,
+            isActive: nextIsActive,
+            updatedBy: admin.email || admin.id,
+        });
+
+        // Clean up replaced or removed uploaded media ONLY after the DB save succeeds
+        const replacedUrls: (string | null | undefined)[] = [];
+        if (existing.imageUrl && existing.imageUrl !== nextImage) replacedUrls.push(existing.imageUrl);
+        if (existing.mobileImageUrl && existing.mobileImageUrl !== nextMobileImage) replacedUrls.push(existing.mobileImageUrl);
+        if (existing.videoUrl && existing.videoUrl !== nextVideo) replacedUrls.push(existing.videoUrl);
+        if (existing.videoPosterUrl && existing.videoPosterUrl !== nextPoster) replacedUrls.push(existing.videoPosterUrl);
+
+        if (replacedUrls.length > 0) {
+            await cleanupOrphanPromoMedia(replacedUrls, String(existing._id));
+        }
+
+        try {
+            await AuditLog.create({
+                tableName: 'promo_banners',
+                recordId: String(existing._id),
+                action: 'UPDATE',
+                oldData: {
+                    position: existing.position,
+                    title: existing.title,
+                    imageUrl: existing.imageUrl,
+                    videoUrl: existing.videoUrl,
+                    linkUrl: existing.linkUrl,
+                    isActive: existing.isActive,
+                },
+                newData: {
+                    position: existing.position,
+                    title: cleanData.title.trim(),
+                    imageUrl: nextImage,
+                    videoUrl: nextVideo,
+                    linkUrl: nextLink,
+                    isActive: nextIsActive,
+                },
+                performedBy: admin.email || admin.id,
+            });
+        } catch { /* non-fatal audit log */ }
+
+        await notifyStorefront(['promo-banners']);
+        return { error: null, status: 200 };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed';
+        const status = msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 500;
+        return { error: msg, status };
+    }
+}
+
+export async function clearPromoBannerMedia(
+    idOrPosition: string | number,
+    mediaField: 'image' | 'mobile_image' | 'video' | 'video_poster'
+): Promise<{ error: string | null; status?: number }> {
+    await connectToDatabase();
+    try {
+        const admin = await assertAdmin();
+        const query = buildPromoBannerTargetQuery(idOrPosition);
+        if (!query) return { error: 'Invalid promo banner target', status: 400 };
+
+        const existing = await PromoBanner.findOne(query).lean();
+        if (!existing) return { error: 'Promo banner not found', status: 404 };
+
+        const updateObj: Record<string, null> = {};
+        let urlToCleanup: string | null = null;
+
+        if (mediaField === 'image') {
+            if (!existing.mobileImageUrl && !existing.videoUrl) {
+                return { error: 'Cannot remove image: at least one image or video is required.', status: 422 };
+            }
+            updateObj.imageUrl = null;
+            urlToCleanup = existing.imageUrl;
+        } else if (mediaField === 'mobile_image') {
+            if (!existing.imageUrl && !existing.videoUrl) {
+                return { error: 'Cannot remove mobile image: at least one image or video is required.', status: 422 };
+            }
+            updateObj.mobileImageUrl = null;
+            urlToCleanup = existing.mobileImageUrl;
+        } else if (mediaField === 'video') {
+            if (!existing.imageUrl && !existing.mobileImageUrl) {
+                return { error: 'Cannot remove video: at least one image or video is required.', status: 422 };
+            }
+            updateObj.videoUrl = null;
+            urlToCleanup = existing.videoUrl;
+        } else if (mediaField === 'video_poster') {
+            updateObj.videoPosterUrl = null;
+            urlToCleanup = existing.videoPosterUrl;
+        } else {
+            return { error: 'Invalid media field specified.', status: 422 };
+        }
+
+        await PromoBanner.findByIdAndUpdate(existing._id, updateObj);
+
+        if (urlToCleanup) {
+            await cleanupOrphanPromoMedia([urlToCleanup], String(existing._id));
+        }
+
+        try {
+            await AuditLog.create({
+                tableName: 'promo_banners',
+                recordId: String(existing._id),
+                action: 'UPDATE',
+                oldData: { [mediaField]: urlToCleanup },
+                newData: { [mediaField]: null },
+                performedBy: admin.email || admin.id,
+            });
+        } catch { /* non-fatal audit log */ }
+
+        await notifyStorefront(['promo-banners']);
+        return { error: null, status: 200 };
+    } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed';
+        const status = msg.startsWith('401') ? 401 : msg.startsWith('403') ? 403 : 500;
+        return { error: msg, status };
+    }
 }
 
 // ============================================================================
@@ -636,6 +1333,7 @@ export async function deleteHeroSlide(id: string): Promise<{ error: string | nul
 
 export async function getAboutContent(): Promise<AboutContentMap> {
     await connectToDatabase();
+    await assertAdmin();
     const data = await AboutContent.find().lean();
     const map: AboutContentMap = {};
     data.forEach(row => { map[row.sectionKey] = row.content; });
@@ -669,6 +1367,7 @@ export async function updateAboutSection(sectionKey: string, content: unknown): 
 
 export async function getAdminNavLinks(): Promise<AdminNavLink[]> {
     await connectToDatabase();
+    await assertAdmin();
     const all = await NavLink.find().populate('linkedCategoryId', 'name').sort({ sortOrder: 1 }).lean();
 
     const mapped: AdminNavLink[] = all.map(n => {
@@ -696,8 +1395,12 @@ export async function createNavLink(data: NavLinkFormData): Promise<{ id: string
     try {
         await assertAdmin();
         const cleanData = sanitizeNoSql(data);
+        if (!cleanData.label?.trim()) return { id: null, error: 'Label is required' };
+        if (!isSafeNavHref(cleanData.href)) {
+            return { id: null, error: 'Invalid link URL (javascript:, data:, vbscript: are disallowed)' };
+        }
         const link = await NavLink.create({
-            parentId: cleanData.parent_id || null, label: cleanData.label, href: cleanData.href,
+            parentId: cleanData.parent_id || null, label: cleanData.label.trim(), href: cleanData.href.trim(),
             highlight: cleanData.highlight, isActive: cleanData.is_active, sortOrder: cleanData.sort_order,
             linkedCategoryId: cleanData.linked_category_id || null,
         });
@@ -712,9 +1415,30 @@ export async function updateNavLink(id: string, data: NavLinkFormData): Promise<
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid navigation link ID' };
         const cleanData = sanitizeNoSql(data);
+        if (!cleanData.label?.trim()) return { error: 'Label is required' };
+        if (cleanData.parent_id === id) return { error: 'A navigation link cannot be its own parent' };
+        if (cleanData.parent_id) {
+            if (!isValidMongoId(cleanData.parent_id)) {
+                return { error: 'Invalid parent navigation link ID' };
+            }
+            const [hasChildren, parentLink] = await Promise.all([
+                NavLink.exists({ parentId: id }),
+                NavLink.findById(cleanData.parent_id).select('parentId').lean(),
+            ]);
+            if (hasChildren) {
+                return { error: 'Cannot nest a link that already has child items' };
+            }
+            if (!parentLink || parentLink.parentId) {
+                return { error: 'Parent must be an existing top-level navigation link' };
+            }
+        }
+        if (!isSafeNavHref(cleanData.href)) {
+            return { error: 'Invalid link URL (javascript:, data:, vbscript: are disallowed)' };
+        }
         await NavLink.findByIdAndUpdate(id, {
-            parentId: cleanData.parent_id || null, label: cleanData.label, href: cleanData.href,
+            parentId: cleanData.parent_id || null, label: cleanData.label.trim(), href: cleanData.href.trim(),
             highlight: cleanData.highlight, isActive: cleanData.is_active, sortOrder: cleanData.sort_order,
             linkedCategoryId: cleanData.linked_category_id || null,
         });
@@ -729,6 +1453,8 @@ export async function deleteNavLink(id: string): Promise<{ error: string | null 
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid navigation link ID' };
+        await NavLink.deleteMany({ parentId: id });
         await NavLink.findByIdAndDelete(id);
         await notifyStorefront(['navigation', 'categories']);
         return { error: null };
@@ -742,6 +1468,7 @@ export async function deleteNavLink(id: string): Promise<{ error: string | null 
 
 export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
     await connectToDatabase();
+    await assertAdmin();
     
     const DEFAULT_POLICIES = [
         {
@@ -780,13 +1507,48 @@ export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
             description: 'Footer social media links'
         },
         {
+            key: 'header_settings',
+            value: { show_announcement: false, announcement_text: '' },
+            description: 'Header announcement banner toggle and text',
+        },
+        {
+            key: 'maintenance_mode',
+            value: { enabled: false, message: 'We are currently performing scheduled maintenance. Please check back shortly!' },
+            description: 'Storefront maintenance mode gate and message',
+        },
+        {
+            key: 'free_shipping_threshold',
+            value: { amount: 999, currency: 'BDT' },
+            description: 'Minimum order value for free shipping',
+        },
+        {
+            key: 'shipping_fee',
+            value: { dhaka: 80, outside_dhaka: 150, currency: 'BDT' },
+            description: 'Standard shipping fees by delivery region',
+        },
+        {
+            key: 'max_cart_quantity',
+            value: { value: 10 },
+            description: 'Maximum quantity per product in cart',
+        },
+        {
+            key: 'contact_email',
+            value: { value: 'support@valleycentia.com' },
+            description: 'Customer support email',
+        },
+        {
+            key: 'careers_email',
+            value: { value: 'careers@valleycentia.com' },
+            description: 'Careers application email',
+        },
+        {
             key: 'footer_links',
             value: {
                 links_json: JSON.stringify({
                     shop: [
-                        { name: 'New Arrivals', href: '/shop?sort=new' },
+                        { name: 'New Arrivals', href: '/shop?sort=newest' },
                         { name: 'Best Sellers', href: '/shop?sort=popular' },
-                        { name: 'Sale', href: '/shop?sale=true' },
+                        { name: 'Sale', href: '/shop?deal=true' },
                         { name: 'All Products', href: '/shop' }
                     ],
                     company: [
@@ -831,14 +1593,56 @@ export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
     }));
 }
 
+export async function getAdminNavigationEnabled(): Promise<boolean> {
+    await connectToDatabase();
+    await assertAdmin();
+    const setting = await SiteSetting.findOne({ key: 'navigation_settings' }).lean();
+    if (setting && typeof setting.value === 'object' && setting.value !== null) {
+        const val = setting.value as Record<string, unknown>;
+        if (typeof val.enabled === 'boolean') {
+            return val.enabled;
+        }
+    }
+    return true;
+}
+
+export async function setAdminNavigationEnabled(enabled: boolean): Promise<{ error: string | null }> {
+    await connectToDatabase();
+    try {
+        await assertAdmin();
+        await SiteSetting.findOneAndUpdate(
+            { key: 'navigation_settings' },
+            {
+                key: 'navigation_settings',
+                value: { enabled },
+                description: 'Master toggle for category navigation in header and mobile menu',
+                updatedAt: new Date(),
+            },
+            { upsert: true }
+        );
+        await notifyStorefront(['site-settings', 'navigation', 'categories']);
+        return { error: null };
+    } catch (err) {
+        return { error: err instanceof Error ? err.message : 'Failed' };
+    }
+}
+
 export async function updateSiteSetting(key: string, value: Record<string, unknown>): Promise<{ error: string | null }> {
     await connectToDatabase();
     try {
         await assertAdmin();
         const cleanKey = sanitizeNoSql(key);
         const cleanValue = sanitizeNoSql(value);
-        await SiteSetting.findOneAndUpdate({ key: cleanKey }, { value: cleanValue, updatedAt: new Date() });
-        await notifyStorefront(['site-settings']);
+        await SiteSetting.findOneAndUpdate(
+            { key: cleanKey },
+            { key: cleanKey, value: cleanValue, updatedAt: new Date() },
+            { upsert: true }
+        );
+        if (cleanKey === 'navigation_settings') {
+            await notifyStorefront(['site-settings', 'navigation', 'categories']);
+        } else {
+            await notifyStorefront(['site-settings']);
+        }
         return { error: null };
     } catch (err) {
         return { error: err instanceof Error ? err.message : 'Failed' };
@@ -851,10 +1655,11 @@ export async function updateSiteSetting(key: string, value: Record<string, unkno
 
 export async function getAdminCoupons(): Promise<AdminCoupon[]> {
     await connectToDatabase();
+    await assertAdmin();
     const coupons = await Coupon.find().sort({ createdAt: -1 }).lean();
     return coupons.map(c => ({
         id: String(c._id), code: c.code, description: c.description,
-        discount_type: c.discountType as 'percentage' | 'fixed_amount',
+        discount_type: c.discountType as 'percentage' | 'fixed_amount' | 'free_shipping',
         discount_value: c.discountValue, minimum_order_value: c.minimumOrderValue,
         max_discount_amount: c.maxDiscountAmount, usage_limit: c.usageLimit,
         usage_count: c.usageCount, per_user_limit: c.perUserLimit, is_active: c.isActive,
@@ -863,17 +1668,49 @@ export async function getAdminCoupons(): Promise<AdminCoupon[]> {
     }));
 }
 
+function validateCouponData(cleanData: CouponFormData): string | null {
+    const code = (cleanData.code || '').trim();
+    if (!code) return 'Coupon code is required';
+    const discountVal = Number(cleanData.discount_value || 0);
+    if (cleanData.discount_type !== 'free_shipping') {
+        if (!Number.isFinite(discountVal) || discountVal <= 0) {
+            return 'Discount value must be greater than 0';
+        }
+        if (cleanData.discount_type === 'percentage' && discountVal > 100) {
+            return 'Percentage discount cannot exceed 100%';
+        }
+    }
+    const minOrder = Number(cleanData.minimum_order_value || 0);
+    if (!Number.isFinite(minOrder) || minOrder < 0) {
+        return 'Minimum order value cannot be negative';
+    }
+    const perUser = Number(cleanData.per_user_limit || 1);
+    if (!Number.isFinite(perUser) || perUser < 1) {
+        return 'Per user limit must be at least 1';
+    }
+    if (cleanData.expires_at) {
+        const expDate = new Date(cleanData.expires_at);
+        if (isNaN(expDate.getTime())) {
+            return 'Invalid expiry date';
+        }
+    }
+    return null;
+}
+
 export async function createCoupon(data: CouponFormData): Promise<{ id: string | null; error: string | null }> {
     await connectToDatabase();
     try {
         await assertAdmin();
         const cleanData = sanitizeNoSql(data);
+        const validationError = validateCouponData(cleanData);
+        if (validationError) return { id: null, error: validationError };
         const coupon = await Coupon.create({
             code: cleanData.code.toUpperCase().trim(), description: cleanData.description || null,
-            discountType: cleanData.discount_type, discountValue: cleanData.discount_value,
-            minimumOrderValue: cleanData.minimum_order_value || 0, maxDiscountAmount: cleanData.max_discount_amount || null,
-            usageLimit: cleanData.usage_limit || null, perUserLimit: cleanData.per_user_limit || 1,
-            isActive: cleanData.is_active, expiresAt: cleanData.expires_at || null,
+            discountType: cleanData.discount_type,
+            discountValue: cleanData.discount_type === 'free_shipping' ? 0 : Number(cleanData.discount_value),
+            minimumOrderValue: Number(cleanData.minimum_order_value) || 0, maxDiscountAmount: cleanData.max_discount_amount || null,
+            usageLimit: cleanData.usage_limit || null, perUserLimit: Math.max(1, Number(cleanData.per_user_limit) || 1),
+            isActive: cleanData.is_active, expiresAt: cleanData.expires_at ? new Date(cleanData.expires_at) : null,
         });
         await notifyStorefront(['coupons']);
         return { id: String(coupon._id), error: null };
@@ -886,13 +1723,17 @@ export async function updateCoupon(id: string, data: CouponFormData): Promise<{ 
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid coupon ID' };
         const cleanData = sanitizeNoSql(data);
+        const validationError = validateCouponData(cleanData);
+        if (validationError) return { error: validationError };
         await Coupon.findByIdAndUpdate(id, {
             code: cleanData.code.toUpperCase().trim(), description: cleanData.description || null,
-            discountType: cleanData.discount_type, discountValue: cleanData.discount_value,
-            minimumOrderValue: cleanData.minimum_order_value || 0, maxDiscountAmount: cleanData.max_discount_amount || null,
-            usageLimit: cleanData.usage_limit || null, perUserLimit: cleanData.per_user_limit || 1,
-            isActive: cleanData.is_active, expiresAt: cleanData.expires_at || null,
+            discountType: cleanData.discount_type,
+            discountValue: cleanData.discount_type === 'free_shipping' ? 0 : Number(cleanData.discount_value),
+            minimumOrderValue: Number(cleanData.minimum_order_value) || 0, maxDiscountAmount: cleanData.max_discount_amount || null,
+            usageLimit: cleanData.usage_limit || null, perUserLimit: Math.max(1, Number(cleanData.per_user_limit) || 1),
+            isActive: cleanData.is_active, expiresAt: cleanData.expires_at ? new Date(cleanData.expires_at) : null,
         });
         await notifyStorefront(['coupons']);
         return { error: null };
@@ -905,8 +1746,10 @@ export async function deleteCoupon(id: string): Promise<{ error: string | null }
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid coupon ID' };
         await Coupon.findByIdAndDelete(id);
-        await notifyStorefront(['coupons']);
+        await ProductCoupon.deleteMany({ couponId: id });
+        await notifyStorefront(['coupons', 'products']);
         return { error: null };
     }
     catch (err) { return { error: err instanceof Error ? err.message : 'Failed' }; }
@@ -918,6 +1761,7 @@ export async function deleteCoupon(id: string): Promise<{ error: string | null }
 
 export async function getAdminVisibleChanges(): Promise<AdminVisibleChange[]> {
     await connectToDatabase();
+    await assertAdmin();
     const changes = await VisibleChange.find()
         .populate('productId', 'name slug basePrice compareAtPrice discountPercent ratingAvg reviewCount images sizes')
         .sort({ sortOrder: 1, createdAt: -1 }).lean();
@@ -936,7 +1780,7 @@ export async function getAdminVisibleChanges(): Promise<AdminVisibleChange[]> {
         let compareAtPrice: number | null = null;
         if (defaultSize) {
             const sizePrice = defaultSize.price as number;
-            compareAtPrice = (discountPercent !== null && discountPercent > 0)
+            compareAtPrice = (discountPercent !== null && discountPercent > 0 && discountPercent < 100)
                 ? Math.ceil(sizePrice / (1 - discountPercent / 100))
                 : sizePrice;
         } else if (product) {
@@ -978,16 +1822,44 @@ export async function createVisibleChange(data: VisibleChangeFormData): Promise<
     }
 }
 
+async function cleanupOrphanVisibleChangeMedia(urls: (string | null | undefined)[], excludeId?: string) {
+    for (const url of urls) {
+        if (!url || !url.startsWith('/uploads/')) continue;
+        const query: Record<string, unknown> = {
+            $or: [{ beforeImage: url }, { afterImage: url }],
+        };
+        if (excludeId && isValidMongoId(excludeId)) {
+            query._id = { $ne: excludeId };
+        }
+        const stillUsed = await VisibleChange.exists(query);
+        if (!stillUsed) {
+            await deleteUploadedFile(url);
+        }
+    }
+}
+
 export async function updateVisibleChange(id: string, data: VisibleChangeFormData): Promise<{ error: string | null }> {
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid visible change ID' };
         const cleanData = sanitizeNoSql(data);
+        const existing = await VisibleChange.findById(id).select('beforeImage afterImage').lean();
+        if (!existing) return { error: 'Visible change entry not found' };
+
         await VisibleChange.findByIdAndUpdate(id, {
             productId: cleanData.product_id || null, beforeImage: cleanData.before_image,
             afterImage: cleanData.after_image, beforeLabel: cleanData.before_label || 'Day 1',
             afterLabel: cleanData.after_label || 'Day 30', isActive: cleanData.is_active, sortOrder: cleanData.sort_order,
         });
+
+        const replaced: string[] = [];
+        if (existing.beforeImage && existing.beforeImage !== cleanData.before_image) replaced.push(existing.beforeImage);
+        if (existing.afterImage && existing.afterImage !== cleanData.after_image) replaced.push(existing.afterImage);
+        if (replaced.length > 0) {
+            await cleanupOrphanVisibleChangeMedia(replaced, id);
+        }
+
         await notifyStorefront(['visible-changes']);
         return { error: null };
     } catch (err) {
@@ -999,7 +1871,12 @@ export async function deleteVisibleChange(id: string): Promise<{ error: string |
     await connectToDatabase();
     try {
         await assertAdmin();
+        if (!isValidMongoId(id)) return { error: 'Invalid visible change ID' };
+        const existing = await VisibleChange.findById(id).select('beforeImage afterImage').lean();
         await VisibleChange.findByIdAndDelete(id);
+        if (existing) {
+            await cleanupOrphanVisibleChangeMedia([existing.beforeImage, existing.afterImage]);
+        }
         await notifyStorefront(['visible-changes']);
         return { error: null };
     }
@@ -1008,18 +1885,22 @@ export async function deleteVisibleChange(id: string): Promise<{ error: string |
 
 export async function getActiveProductsSimple(): Promise<{ id: string; name: string; slug: string }[]> {
     await connectToDatabase();
+    await assertAdmin();
     const list = await Product.find({ isActive: true }).select('name slug').sort('name').lean();
     return list.map(p => ({ id: String(p._id), name: p.name, slug: p.slug }));
 }
 
 export async function getAvailableCouponsSimple(): Promise<{ id: string; code: string }[]> {
     await connectToDatabase();
+    await assertAdmin();
     const list = await Coupon.find({ isActive: true }).sort('code').lean();
     return list.map(c => ({ id: String(c._id), code: c.code }));
 }
 
 export async function getProductCoupon(productId: string): Promise<{ couponId: string; couponPrice: number | null } | null> {
     await connectToDatabase();
+    await assertAdmin();
+    if (!isValidMongoId(productId)) return null;
     const pc = await ProductCoupon.findOne({ productId }).lean();
     if (!pc) return null;
     return { couponId: String(pc.couponId), couponPrice: pc.couponPrice };
@@ -1028,6 +1909,12 @@ export async function getProductCoupon(productId: string): Promise<{ couponId: s
 export async function assignProductCoupon(productId: string, couponId: string | null, couponPrice: number | null): Promise<void> {
     await connectToDatabase();
     await assertAdmin();
+    if (!isValidMongoId(productId)) {
+        throw new Error('Invalid product ID');
+    }
+    if (couponId && !isValidMongoId(couponId)) {
+        throw new Error('Invalid coupon ID');
+    }
     // Delete existing assignment
     await ProductCoupon.deleteMany({ productId });
     // Insert new one if selected
@@ -1035,7 +1922,7 @@ export async function assignProductCoupon(productId: string, couponId: string | 
         await ProductCoupon.create({
             productId,
             couponId,
-            couponPrice,
+            couponPrice: couponPrice !== null && Number.isFinite(Number(couponPrice)) ? Math.max(0, Number(couponPrice)) : null,
         });
     }
     await notifyStorefront(['products', 'coupons']);
@@ -1179,6 +2066,18 @@ export interface UserProfileDetails {
         changed_by: string | null;
         created_at: string;
     }>;
+    rewards?: {
+        points: number;
+        tier: string;
+        tier_key: string;
+        transactions: Array<{
+            id: string;
+            points: number;
+            type: string;
+            description: string;
+            created_at: string;
+        }>;
+    };
     audit_notes: Array<{
         id: string;
         action: string;
@@ -1261,14 +2160,20 @@ export async function getAdminUsers(filters: AdminUsersFilter = {}): Promise<{
     }
 
     if (filters.dateFrom || filters.dateTo) {
-        query.createdAt = {};
+        const createdRange: Record<string, Date> = {};
         if (filters.dateFrom) {
-            (query.createdAt as Record<string, unknown>).$gte = new Date(filters.dateFrom);
+            const start = new Date(filters.dateFrom);
+            if (!isNaN(start.getTime())) createdRange.$gte = start;
         }
         if (filters.dateTo) {
             const end = new Date(filters.dateTo);
-            end.setHours(23, 59, 59, 999);
-            (query.createdAt as Record<string, unknown>).$lte = end;
+            if (!isNaN(end.getTime())) {
+                end.setHours(23, 59, 59, 999);
+                createdRange.$lte = end;
+            }
+        }
+        if (Object.keys(createdRange).length > 0) {
+            query.createdAt = createdRange;
         }
     }
 
@@ -1304,7 +2209,7 @@ export async function getAdminUsers(filters: AdminUsersFilter = {}): Promise<{
         {
             $match: {
                 userId: { $in: userIdentifiers },
-                isDeleted: false,
+                isDeleted: { $ne: true },
             },
         },
         {
@@ -1325,7 +2230,7 @@ export async function getAdminUsers(filters: AdminUsersFilter = {}): Promise<{
     let mappedUsers: AdminUserRow[] = allMatchingUsers.map(u => {
         const uId = String(u._id);
         const stat1 = statsMap.get(uId);
-        const stat2 = u.clerkId ? statsMap.get(u.clerkId) : undefined;
+        const stat2 = u.clerkId && u.clerkId !== uId ? statsMap.get(u.clerkId) : undefined;
         const totalOrders = (stat1?.count || 0) + (stat2?.count || 0);
         const totalSpend = (stat1?.spend || 0) + (stat2?.spend || 0);
 
@@ -1408,14 +2313,20 @@ export async function getAdminGuests(filters: AdminGuestsFilter = {}): Promise<{
     }
 
     if (filters.dateFrom || filters.dateTo) {
-        query.firstSeen = {};
+        const firstSeenRange: Record<string, Date> = {};
         if (filters.dateFrom) {
-            (query.firstSeen as Record<string, unknown>).$gte = new Date(filters.dateFrom);
+            const start = new Date(filters.dateFrom);
+            if (!isNaN(start.getTime())) firstSeenRange.$gte = start;
         }
         if (filters.dateTo) {
             const end = new Date(filters.dateTo);
-            end.setHours(23, 59, 59, 999);
-            (query.firstSeen as Record<string, unknown>).$lte = end;
+            if (!isNaN(end.getTime())) {
+                end.setHours(23, 59, 59, 999);
+                firstSeenRange.$lte = end;
+            }
+        }
+        if (Object.keys(firstSeenRange).length > 0) {
+            query.firstSeen = firstSeenRange;
         }
     }
 
@@ -1482,31 +2393,47 @@ export async function getAdminGuests(filters: AdminGuestsFilter = {}): Promise<{
 export async function getUserProfileDetails(userId: string): Promise<UserProfileDetails> {
     await connectToDatabase();
     const admin = await assertAdminPermission('view_customers');
+    if (typeof userId !== 'string' || !userId.trim()) {
+        throw new Error('Invalid user ID');
+    }
+    const cleanUserId = userId.trim();
 
-    const user = await User.findOne({
-        $or: [
-            { _id: isValidMongoId(userId) ? userId : null },
-            { clerkId: userId },
-        ],
-    }).lean();
+    const userOrClauses: Record<string, unknown>[] = [{ clerkId: cleanUserId }];
+    if (isValidMongoId(cleanUserId)) {
+        userOrClauses.unshift({ _id: cleanUserId });
+    }
+    const user = await User.findOne({ $or: userOrClauses }).lean();
 
     if (!user) {
         throw new Error('User not found');
     }
 
-    const userIds = [String(user._id), user.clerkId].filter(Boolean) as string[];
+    const userIds = Array.from(new Set([String(user._id), user.clerkId].filter(Boolean) as string[]));
 
-    // Fetch addresses, orders, reviews, reports, statusHistory, auditLogs
-    const [addresses, orders, reviews, filedReports, auditLogs] = await Promise.all([
+    // Fetch addresses, orders, reviews, reports, statusHistory, auditLogs, rewards
+    const [addresses, orders, reviews, filedReports, auditLogs, rewardTxList] = await Promise.all([
         Address.find({ userId: { $in: userIds } }).sort({ isDefault: -1, createdAt: -1 }).lean(),
-        Order.find({ userId: { $in: userIds }, isDeleted: false }).sort({ createdAt: -1 }).lean(),
-        Review.find({ userId: { $in: userIds }, isDeleted: false }).sort({ createdAt: -1 }).lean(),
+        Order.find({ userId: { $in: userIds }, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).lean(),
+        Review.find({ userId: { $in: userIds }, isDeleted: { $ne: true } }).sort({ createdAt: -1 }).lean(),
         Review.find({ 'reports.userId': { $in: userIds } }).lean(),
         AuditLog.find({ recordId: String(user._id) }).sort({ performedAt: -1 }).limit(50).lean(),
+        RewardTransaction.find({ userId: { $in: userIds } }).sort({ createdAt: -1 }).lean(),
     ]);
 
     // Calculate spend & order stats
     const totalSpend = orders.reduce((sum, o) => sum + (o.total || 0), 0);
+
+    // Calculate reward points & tier
+    let rewardPoints = 0;
+    for (const tx of rewardTxList) {
+        if (tx.type === 'earn' || tx.type === 'adjust') {
+            rewardPoints += (tx.points || 0);
+        } else if (tx.type === 'reverse' || tx.type === 'redeem') {
+            rewardPoints -= Math.abs(tx.points || 0);
+        }
+    }
+    rewardPoints = Math.max(0, rewardPoints);
+    const userTier = getTierByPoints(rewardPoints);
 
     // Extract filed reports
     const filedList: Array<{ review_id: string; reason: string; details: string | null; created_at: string }> = [];
@@ -1628,19 +2555,42 @@ export async function getUserProfileDetails(userId: string): Promise<UserProfile
             performed_at: al.performedAt.toISOString(),
             details: al.metadata || al.newData || null,
         })),
+        rewards: {
+            points: rewardPoints,
+            tier: userTier.name,
+            tier_key: userTier.key,
+            transactions: rewardTxList.map(tx => ({
+                id: String(tx._id),
+                points: tx.points,
+                type: tx.type,
+                description: tx.description,
+                created_at: tx.createdAt ? tx.createdAt.toISOString() : new Date().toISOString(),
+            })),
+        },
     };
 }
 
 export async function getGuestProfileDetails(guestIdOrPhone: string): Promise<GuestProfileDetails> {
     await connectToDatabase();
     const admin = await assertAdminPermission('view_customers');
+    if (typeof guestIdOrPhone !== 'string' || !guestIdOrPhone.trim()) {
+        throw new Error('Invalid guest ID');
+    }
+    const cleanGuestKey = guestIdOrPhone.trim();
+
+    const guestOrClauses: Record<string, unknown>[] = [
+        { phone: cleanGuestKey },
+    ];
+    if (isValidMongoId(cleanGuestKey)) {
+        guestOrClauses.unshift({ _id: cleanGuestKey });
+    }
+    const normalizedGuestPhone = normalizePhoneNumber(cleanGuestKey);
+    if (normalizedGuestPhone) {
+        guestOrClauses.push({ phone: normalizedGuestPhone });
+    }
 
     const guest = await Guest.findOne({
-        $or: [
-            { _id: isValidMongoId(guestIdOrPhone) ? guestIdOrPhone : null },
-            { phone: guestIdOrPhone },
-            { phone: normalizePhoneNumber(guestIdOrPhone) || 'none' },
-        ],
+        $or: guestOrClauses,
     }).lean();
 
     if (!guest) {
@@ -1652,7 +2602,7 @@ export async function getGuestProfileDetails(guestIdOrPhone: string): Promise<Gu
             { _id: { $in: guest.orderIds } },
             { shippingPhone: guest.phone },
         ],
-        isDeleted: false,
+        isDeleted: { $ne: true },
     }).sort({ createdAt: -1 }).lean();
 
     // Log guest profile view
@@ -1724,13 +2674,24 @@ export async function suspendUser(userId: string, reason: string): Promise<{ suc
     await connectToDatabase();
     try {
         const admin = await assertAdminPermission('suspend_users');
-        const cleanReason = sanitizeNoSql(reason) || 'Suspended by administrator';
+        if (typeof userId !== 'string' || !userId.trim()) {
+            return { success: false, error: 'Invalid user ID' };
+        }
+        const cleanUserId = userId.trim();
+        const cleanReason = typeof reason === 'string' && reason.trim()
+            ? sanitizeNoSql(reason.trim())
+            : 'Suspended by administrator';
 
-        const user = await User.findOne({
-            $or: [{ _id: isValidMongoId(userId) ? userId : null }, { clerkId: userId }],
-        });
+        const orClauses: Record<string, unknown>[] = [{ clerkId: cleanUserId }];
+        if (isValidMongoId(cleanUserId)) orClauses.unshift({ _id: cleanUserId });
+
+        const user = await User.findOne({ $or: orClauses });
 
         if (!user) return { success: false, error: 'User not found' };
+        const targetRole = (user.role || 'customer').toLowerCase();
+        if (targetRole === 'admin' || targetRole === 'superadmin') {
+            return { success: false, error: 'Cannot suspend an administrator account' };
+        }
 
         user.status = 'suspended';
         user.statusHistory.push({
@@ -1760,11 +2721,18 @@ export async function reactivateUser(userId: string, note?: string): Promise<{ s
     await connectToDatabase();
     try {
         const admin = await assertAdminPermission('suspend_users');
-        const cleanNote = sanitizeNoSql(note) || 'Reactivated by administrator';
+        if (typeof userId !== 'string' || !userId.trim()) {
+            return { success: false, error: 'Invalid user ID' };
+        }
+        const cleanUserId = userId.trim();
+        const cleanNote = typeof note === 'string' && note.trim()
+            ? sanitizeNoSql(note.trim())
+            : 'Reactivated by administrator';
 
-        const user = await User.findOne({
-            $or: [{ _id: isValidMongoId(userId) ? userId : null }, { clerkId: userId }],
-        });
+        const orClauses: Record<string, unknown>[] = [{ clerkId: cleanUserId }];
+        if (isValidMongoId(cleanUserId)) orClauses.unshift({ _id: cleanUserId });
+
+        const user = await User.findOne({ $or: orClauses });
 
         if (!user) return { success: false, error: 'User not found' };
 
@@ -1796,15 +2764,17 @@ export async function suspendGuest(guestId: string, reason: string): Promise<{ s
     await connectToDatabase();
     try {
         const admin = await assertAdminPermission('suspend_users');
+        if (!isValidMongoId(guestId)) return { success: false, error: 'Invalid guest ID' };
         const cleanReason = sanitizeNoSql(reason) || 'Suspended by administrator';
 
         const guest = await Guest.findById(guestId);
         if (!guest) return { success: false, error: 'Guest not found' };
 
+        const prevStatus = guest.status || 'active';
         guest.status = 'suspended';
         guest.changeHistory.push({
             field: 'status',
-            oldValue: 'active',
+            oldValue: prevStatus,
             newValue: 'suspended',
             changedAt: new Date(),
             reason: cleanReason,
@@ -1830,15 +2800,17 @@ export async function reactivateGuest(guestId: string, note?: string): Promise<{
     await connectToDatabase();
     try {
         const admin = await assertAdminPermission('suspend_users');
+        if (!isValidMongoId(guestId)) return { success: false, error: 'Invalid guest ID' };
         const cleanNote = sanitizeNoSql(note) || 'Reactivated by administrator';
 
         const guest = await Guest.findById(guestId);
         if (!guest) return { success: false, error: 'Guest not found' };
 
+        const prevStatus = guest.status || 'suspended';
         guest.status = 'active';
         guest.changeHistory.push({
             field: 'status',
-            oldValue: 'suspended',
+            oldValue: prevStatus,
             newValue: 'active',
             changedAt: new Date(),
             reason: cleanNote,
@@ -1913,12 +2885,21 @@ export async function anonymizeCustomer(userId: string): Promise<{ success: bool
     await connectToDatabase();
     try {
         const admin = await assertAdminPermission('anonymize_users');
+        if (typeof userId !== 'string' || !userId.trim()) {
+            return { success: false, error: 'Invalid user ID' };
+        }
+        const cleanUserId = userId.trim();
 
-        const user = await User.findOne({
-            $or: [{ _id: isValidMongoId(userId) ? userId : null }, { clerkId: userId }],
-        });
+        const orClauses: Record<string, unknown>[] = [{ clerkId: cleanUserId }];
+        if (isValidMongoId(cleanUserId)) orClauses.unshift({ _id: cleanUserId });
+
+        const user = await User.findOne({ $or: orClauses });
 
         if (!user) return { success: false, error: 'User not found' };
+        const targetRole = (user.role || 'customer').toLowerCase();
+        if (targetRole === 'admin' || targetRole === 'superadmin') {
+            return { success: false, error: 'Cannot anonymize an administrator account' };
+        }
 
         const uId = String(user._id);
 
@@ -1928,6 +2909,9 @@ export async function anonymizeCustomer(userId: string): Promise<{ success: bool
         user.email = `anonymized_${uId}@valleycentia.local`;
         user.phone = null;
         user.avatarUrl = null;
+        user.password = undefined;
+        user.dateOfBirth = null;
+        user.gender = null;
         user.status = 'suspended';
         user.isAnonymized = true;
         user.statusHistory.push({

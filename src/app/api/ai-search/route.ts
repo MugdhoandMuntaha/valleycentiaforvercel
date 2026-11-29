@@ -27,10 +27,6 @@ function setCache(key: string, data: unknown) {
 }
 
 // ── AI provider configuration ─────────────────────────────────────────────
-const apiKey = process.env.AI_API_KEY;
-const apiBaseUrl = process.env.AI_API_BASE_URL || 'https://api.siliconflow.cn/v1';
-const apiModelName = process.env.AI_MODEL_NAME || 'Qwen/Qwen2.5-7B-Instruct';
-
 const SYSTEM_PROMPT = `You are a search query expansion engine for a beauty & skincare e-commerce store called ValleyCentia. The store sells hair care (shampoo, conditioner, hair oil, hair serum, hair mask), skin care (face wash, moisturizer, serum, toner, face mask), and sun care (sunscreen, after-sun, SPF moisturizer, lip SPF, roll-on) products.
 
 Given a user search query, your job is to return a JSON object that expands the query to maximize relevant product matches. Consider:
@@ -67,10 +63,15 @@ interface AIExpansion {
 }
 
 async function expandQueryWithAI(query: string): Promise<AIExpansion | null> {
+    const apiKey = process.env.AI_API_KEY;
     if (!apiKey) {
         return null;
     }
+    const apiBaseUrl = process.env.AI_API_BASE_URL || 'https://api.siliconflow.cn/v1';
+    const apiModelName = process.env.AI_MODEL_NAME || 'Qwen/Qwen2.5-7B-Instruct';
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
     try {
         const endpoint = `${apiBaseUrl.replace(/\/$/, '')}/chat/completions`;
         const response = await fetch(endpoint, {
@@ -89,6 +90,7 @@ async function expandQueryWithAI(query: string): Promise<AIExpansion | null> {
                 max_tokens: 500,
                 response_format: { type: 'json_object' },
             }),
+            signal: controller.signal,
         });
 
         if (!response.ok) {
@@ -111,6 +113,8 @@ async function expandQueryWithAI(query: string): Promise<AIExpansion | null> {
     } catch (err) {
         console.error('[AI Search] AI expansion failed:', err);
         return null;
+    } finally {
+        clearTimeout(timer);
     }
 }
 
@@ -131,8 +135,18 @@ export async function POST(req: NextRequest) {
             );
         }
 
-        const body = await req.json();
-        const query = (body.query as string || '').trim();
+        let body: Record<string, unknown>;
+        try {
+            body = await req.json();
+        } catch {
+            return NextResponse.json(
+                { error: 'Invalid JSON body', products: [], aiEnhanced: false },
+                { status: 400 }
+            );
+        }
+
+        const rawQuery = typeof body?.query === 'string' ? body.query.trim() : '';
+        const query = rawQuery.slice(0, 200);
 
         if (!query || query.length < 2) {
             return NextResponse.json({ products: [], aiEnhanced: false });
@@ -156,13 +170,15 @@ export async function POST(req: NextRequest) {
                 originalQuery: expansion.corrected_query || query,
             });
 
+            const correctedNormalized = (expansion.corrected_query || '').trim().toLowerCase();
             const result = {
                 products,
                 aiEnhanced: true,
                 intent: expansion.intent,
-                correctedQuery: expansion.corrected_query !== query.toLowerCase()
-                    ? expansion.corrected_query
-                    : null,
+                correctedQuery:
+                    correctedNormalized && correctedNormalized !== query.toLowerCase()
+                        ? expansion.corrected_query
+                        : null,
             };
 
             setCache(cacheKey, result);

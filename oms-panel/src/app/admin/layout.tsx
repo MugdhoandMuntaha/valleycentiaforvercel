@@ -14,14 +14,28 @@ import {
     ShoppingBag,
     ShoppingCart,
     BarChart3,
+    Bell,
+    QrCode,
+    Truck,
+    Calculator,
+    Settings,
+    MessageSquareText,
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
+import OrderAlertsBell from '@/components/admin/OrderAlertsBell';
+import { OrderEventsProvider } from '@/lib/OrderEventsContext';
 
 const navItems = [
     { label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
     { label: 'Orders', href: '/admin/orders', icon: ShoppingBag },
+    { label: 'Social AI Orders', href: '/admin/social-orders', icon: MessageSquareText },
+    { label: 'Courier Shipments', href: '/admin/couriers', icon: Truck },
+    { label: 'Cost Calculator', href: '/admin/cost-calculator', icon: Calculator },
+    { label: 'Parcel Scan & QR', href: '/admin/orders/scan', icon: QrCode },
+    { label: 'Order Guard', href: '/admin/guard', icon: Shield },
     { label: 'Incomplete Carts', href: '/admin/incomplete', icon: ShoppingCart },
     { label: 'Sales Reports', href: '/admin/analytics', icon: BarChart3 },
+    { label: 'Notifications', href: '/admin/settings/notifications', icon: Bell },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -30,18 +44,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const [sidebarOpen, setSidebarOpen] = React.useState(false);
     const { user, role, loading, signOut } = useAuth();
     const [checking, setChecking] = useState(true);
+    const loginRedirectUrl = `/auth?redirect=${encodeURIComponent(pathname || '/admin')}`;
 
     useEffect(() => {
         if (!loading) {
             if (!user) {
-                window.location.href = '/auth?redirect=/admin';
-            } else if (role !== 'admin') {
+                window.location.href = loginRedirectUrl;
+            } else if ((role as string) !== 'admin' && (role as string) !== 'superadmin') {
                 window.location.href = (process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000') + '/?error=unauthorized';
             } else {
                 setChecking(false);
             }
         }
-    }, [user, role, loading, router]);
+    }, [user, role, loading, router, loginRedirectUrl]);
 
     const handleSignOut = async () => {
         await signOut();
@@ -76,13 +91,16 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     const displayName = user?.fullName || user?.name || user?.email?.split('@')[0] || 'Admin';
     const displayEmail = user?.email || '';
     const initials = displayName
-        .split(' ')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
         .map((w: string) => w[0])
         .join('')
         .toUpperCase()
-        .slice(0, 2);
+        .slice(0, 2) || 'A';
 
     return (
+        <OrderEventsProvider>
         <div style={{ display: 'flex', minHeight: '100vh', background: 'var(--color-bg)' }}>
             {/* Sidebar Overlay (mobile) */}
             {sidebarOpen && (
@@ -144,7 +162,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             gap: 4,
                         }}>
                             <Shield size={10} />
-                            Admin Panel
+                            OMS Panel
                         </span>
                     </div>
                     <button
@@ -163,11 +181,13 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 </div>
 
                 {/* Nav Items */}
-                <nav style={{ padding: '16px 12px', flex: 1 }}>
+                <nav style={{ padding: '16px 12px', flex: 1, overflowY: 'auto' }}>
                     {navItems.map((item) => {
                         const isActive = item.href === '/admin'
                             ? pathname === '/admin'
-                            : pathname.startsWith(item.href);
+                            : item.href === '/admin/orders'
+                                ? pathname === '/admin/orders' || (pathname.startsWith('/admin/orders/') && !pathname.startsWith('/admin/orders/scan'))
+                                : pathname.startsWith(item.href);
                         const Icon = item.icon;
 
                         return (
@@ -249,6 +269,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         </div>
                     </div>
 
+                    {/* Admin Panel */}
+                    <a
+                        href={process.env.NEXT_PUBLIC_ADMIN_URL || 'http://localhost:3001/admin'}
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            padding: '10px 14px',
+                            borderRadius: 'var(--radius-md)',
+                            fontSize: 13,
+                            color: 'var(--color-accent)',
+                            textDecoration: 'none',
+                            transition: 'color var(--transition-fast)',
+                            marginBottom: 4,
+                        }}
+                    >
+                        <Settings size={16} />
+                        Admin Panel
+                    </a>
+
                     {/* Back to Store */}
                     <a
                         href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}
@@ -326,6 +366,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     {/* Spacer */}
                     <div style={{ flex: 1 }} />
 
+                    {/* Real-time Order Alerts Bell */}
+                    <OrderAlertsBell />
+
                     {/* Admin badge */}
                     <div style={{
                         display: 'flex',
@@ -346,8 +389,23 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             letterSpacing: 1,
                         }}>
                             <Shield size={12} />
-                            Admin
+                            OMS
                         </span>
+                        <a
+                            href={process.env.NEXT_PUBLIC_ADMIN_URL || 'http://localhost:3001/admin'}
+                            style={{
+                                fontSize: 13,
+                                color: 'var(--color-accent)',
+                                textDecoration: 'none',
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                marginRight: 6,
+                            }}
+                        >
+                            <Settings size={14} />
+                            Admin
+                        </a>
                         <a
                             href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}
                             style={{
@@ -394,7 +452,20 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                         margin-left: 0 !important;
                     }
                 }
+                @media print {
+                    .admin-sidebar,
+                    header {
+                        display: none !important;
+                    }
+                    .admin-sidebar ~ div {
+                        margin-left: 0 !important;
+                    }
+                    main {
+                        padding: 0 !important;
+                    }
+                }
             `}</style>
         </div>
+        </OrderEventsProvider>
     );
 }

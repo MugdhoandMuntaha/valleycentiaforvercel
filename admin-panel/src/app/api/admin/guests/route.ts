@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminGuests, suspendGuest, reactivateGuest } from '@/lib/db/adminQueries';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { sanitizeNoSql } from '@/lib/sanitize';
 
 export async function GET(req: NextRequest) {
     try {
@@ -43,25 +44,57 @@ export async function GET(req: NextRequest) {
         if (msg.includes('403') || msg.includes('Forbidden')) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        return NextResponse.json({ error: msg }, { status: 500 });
+        console.error('[GET /api/admin/guests] Error:', err);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    }
+}
+
+function checkCsrfOrigin(req: NextRequest): boolean {
+    const origin = req.headers.get('origin');
+    const host = req.headers.get('host');
+    if (!origin || !host) return true;
+    try {
+        return new URL(origin).host === host;
+    } catch {
+        return false;
     }
 }
 
 export async function POST(req: NextRequest) {
     try {
-        const body = await req.json();
+        if (!checkCsrfOrigin(req)) {
+            return NextResponse.json({ error: 'Cross-origin request rejected' }, { status: 403 });
+        }
+        const clientIp = getClientIp(req);
+        const rateCheck = checkRateLimit(`admin_guests_mut_${clientIp}`, 30, 60000);
+        if (!rateCheck.success) {
+            return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
+        }
+        let rawBody: unknown;
+        try {
+            rawBody = await req.json();
+        } catch {
+            return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 });
+        }
+        const body = sanitizeNoSql(rawBody) as Record<string, unknown> | null;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+            return NextResponse.json({ error: 'Invalid request payload' }, { status: 400 });
+        }
         const { action, guestId, reason, note } = body;
 
-        if (!guestId) {
-            return NextResponse.json({ error: 'Missing guestId' }, { status: 400 });
+        if (typeof guestId !== 'string' || !guestId.trim()) {
+            return NextResponse.json({ error: 'Valid guestId is required' }, { status: 400 });
         }
+        const cleanGuestId = guestId.trim();
+        const cleanReason = typeof reason === 'string' && reason.trim() ? reason.trim() : 'Suspended by admin';
+        const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : 'Reactivated by admin';
 
         if (action === 'suspend') {
-            const res = await suspendGuest(guestId, reason || 'Suspended by admin');
+            const res = await suspendGuest(cleanGuestId, cleanReason);
             if (res.error) return NextResponse.json({ error: res.error }, { status: 400 });
             return NextResponse.json({ success: true });
         } else if (action === 'reactivate') {
-            const res = await reactivateGuest(guestId, note || 'Reactivated by admin');
+            const res = await reactivateGuest(cleanGuestId, cleanNote);
             if (res.error) return NextResponse.json({ error: res.error }, { status: 400 });
             return NextResponse.json({ success: true });
         }
@@ -76,7 +109,8 @@ export async function POST(req: NextRequest) {
         if (msg.includes('403') || msg.includes('Forbidden')) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
         }
-        return NextResponse.json({ error: msg }, { status: 500 });
+        console.error('[GET /api/admin/guests] Error:', err);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
     }
 }
 

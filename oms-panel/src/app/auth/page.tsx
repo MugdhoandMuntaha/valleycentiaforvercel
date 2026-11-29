@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, Suspense } from 'react';
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { Mail, Lock, User, Eye, EyeOff, ArrowLeft, Loader2 } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, ArrowLeft, Loader2 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 
 export default function AuthPage() {
@@ -20,56 +19,34 @@ export default function AuthPage() {
 }
 
 function AuthPageContent() {
-    const [mode, setMode] = useState<'login' | 'signup'>('login');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
-    const [fullName, setFullName] = useState('');
     const [showPassword, setShowPassword] = useState(false);
-    const [agreedToTerms, setAgreedToTerms] = useState(false);
-    const [acceptMarketing, setAcceptMarketing] = useState(false);
     const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const { user, signIn, signUp, signInWithGoogle } = useAuth();
+    const { user, role, signIn, signInWithGoogle } = useAuth();
     const router = useRouter();
     const searchParams = useSearchParams();
-    const redirectTo = searchParams.get('redirect') || '/admin';
+    const rawRedirect = searchParams.get('redirect') || '/admin';
+    const redirectTo = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/admin';
 
-    // Redirect if already logged in
+    // Redirect if already logged in with admin privileges
     useEffect(() => {
-        if (user) router.push(redirectTo);
-    }, [user, router]);
+        if (user && (role === 'admin' || role === 'superadmin')) {
+            router.push(redirectTo);
+        }
+    }, [user, role, router, redirectTo]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         setError('');
-        setSuccess('');
         setSubmitting(true);
 
-        if (mode === 'login') {
-            const { error } = await signIn(email, password);
-            if (error) {
-                setError(error.message);
-            } else {
-                router.push(redirectTo);
-            }
+        const { error } = await signIn(email, password);
+        if (error) {
+            setError(error.message);
         } else {
-            if (!fullName.trim()) {
-                setError('Please enter your full name.');
-                setSubmitting(false);
-                return;
-            }
-            if (!agreedToTerms) {
-                setError('You must agree to the Terms of Service and Privacy Policy to register.');
-                setSubmitting(false);
-                return;
-            }
-            const { error } = await signUp(email, password, fullName);
-            if (error) {
-                setError(error.message);
-            } else {
-                setSuccess('Account created successfully!');
-            }
+            router.push(redirectTo);
         }
         setSubmitting(false);
     };
@@ -78,12 +55,6 @@ function AuthPageContent() {
         setError('');
         const { error } = await signInWithGoogle();
         if (error) setError(error.message);
-    };
-
-    const switchMode = () => {
-        setMode(mode === 'login' ? 'signup' : 'login');
-        setError('');
-        setSuccess('');
     };
 
     return (
@@ -119,12 +90,10 @@ function AuthPageContent() {
                     fontFamily: "'Outfit', sans-serif", fontSize: '28px', fontWeight: 700,
                     color: '#1a1a1a', marginBottom: '6px',
                 }}>
-                    {mode === 'login' ? 'Welcome back' : 'Create your account'}
+                    OMS Sign In
                 </h1>
                 <p style={{ fontSize: '14px', color: '#888', marginBottom: '28px' }}>
-                    {mode === 'login'
-                        ? 'Sign in to access your account and orders.'
-                        : 'Join Valleycentia for exclusive offers and easy checkout.'}
+                    Sign in with your administrator credentials to manage orders and fulfillment.
                 </p>
 
                 {/* Google Button */}
@@ -161,37 +130,6 @@ function AuthPageContent() {
 
                 {/* Form */}
                 <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* Full Name (Signup only) */}
-                    {mode === 'signup' && (
-                        <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: 'auto' }}
-                            exit={{ opacity: 0, height: 0 }}
-                        >
-                            <label style={{ fontSize: '13px', fontWeight: 600, color: '#555', marginBottom: '6px', display: 'block' }}>
-                                Full Name
-                            </label>
-                            <div style={{
-                                display: 'flex', alignItems: 'center', gap: '10px',
-                                border: '1.5px solid #e0e0e0', borderRadius: '10px', padding: '0 14px',
-                                transition: 'border-color 0.2s', background: '#fafafa',
-                            }}>
-                                <User size={16} color="#aaa" />
-                                <input
-                                    type="text"
-                                    value={fullName}
-                                    onChange={(e) => setFullName(e.target.value)}
-                                    placeholder="John Doe"
-                                    style={{
-                                        flex: 1, border: 'none', outline: 'none', padding: '13px 0',
-                                        fontSize: '14px', fontFamily: "'Inter', sans-serif",
-                                        background: 'transparent', color: '#1a1a1a',
-                                    }}
-                                />
-                            </div>
-                        </motion.div>
-                    )}
-
                     {/* Email */}
                     <div>
                         <label style={{ fontSize: '13px', fontWeight: 600, color: '#555', marginBottom: '6px', display: 'block' }}>
@@ -235,7 +173,7 @@ function AuthPageContent() {
                                 onChange={(e) => setPassword(e.target.value)}
                                 placeholder="••••••••"
                                 required
-                                minLength={6}
+                                minLength={1}
                                 style={{
                                     flex: 1, border: 'none', outline: 'none', padding: '13px 0',
                                     fontSize: '14px', fontFamily: "'Inter', sans-serif",
@@ -255,58 +193,13 @@ function AuthPageContent() {
                         </div>
                     </div>
 
-                    {/* Terms & Privacy / Marketing Checkboxes (Signup only) */}
-                    {mode === 'signup' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '4px', marginBottom: '8px' }}>
-                            <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', fontSize: '13px', color: '#555', userSelect: 'none' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={agreedToTerms}
-                                    onChange={(e) => setAgreedToTerms(e.target.checked)}
-                                    style={{ marginTop: '3px', cursor: 'pointer' }}
-                                />
-                                <span>
-                                    I agree to the{' '}
-                                    <Link href="/terms" target="_blank" style={{ color: '#1a1a1a', fontWeight: 600, textDecoration: 'underline' }}>
-                                        Terms of Service
-                                    </Link>{' '}
-                                    and{' '}
-                                    <Link href="/privacy" target="_blank" style={{ color: '#1a1a1a', fontWeight: 600, textDecoration: 'underline' }}>
-                                        Privacy Policy
-                                    </Link>
-                                    .
-                                </span>
-                            </label>
-
-                            <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', cursor: 'pointer', fontSize: '13px', color: '#555', userSelect: 'none' }}>
-                                <input
-                                    type="checkbox"
-                                    checked={acceptMarketing}
-                                    onChange={(e) => setAcceptMarketing(e.target.checked)}
-                                    style={{ marginTop: '3px', cursor: 'pointer' }}
-                                />
-                                <span>
-                                    Keep me updated on exclusive offers, news, and promotions.
-                                </span>
-                            </label>
-                        </div>
-                    )}
-
-                    {/* Error / Success */}
+                    {/* Error */}
                     {error && (
                         <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{
                             fontSize: '13px', color: '#ef4444', fontWeight: 500, margin: 0,
                             background: '#fef2f2', padding: '10px 14px', borderRadius: '8px',
                         }}>
                             {error}
-                        </motion.p>
-                    )}
-                    {success && (
-                        <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{
-                            fontSize: '13px', color: '#2e7d32', fontWeight: 500, margin: 0,
-                            background: '#e8f5e9', padding: '10px 14px', borderRadius: '8px',
-                        }}>
-                            {success}
                         </motion.p>
                     )}
 
@@ -327,27 +220,9 @@ function AuthPageContent() {
                         onMouseLeave={(e) => { if (!submitting) e.currentTarget.style.background = '#f5c518'; }}
                     >
                         {submitting && <Loader2 size={16} className="spin" />}
-                        {mode === 'login' ? 'Sign In' : 'Create Account'}
+                        Sign In
                     </button>
                 </form>
-
-                {/* Toggle Mode */}
-                <p style={{
-                    textAlign: 'center', fontSize: '14px', color: '#888', marginTop: '24px',
-                }}>
-                    {mode === 'login' ? "Don't have an account?" : 'Already have an account?'}{' '}
-                    <button
-                        onClick={switchMode}
-                        style={{
-                            background: 'none', border: 'none', color: '#1a1a1a',
-                            fontWeight: 700, cursor: 'pointer', fontSize: '14px',
-                            fontFamily: "'Inter', sans-serif", textDecoration: 'underline',
-                            textUnderlineOffset: '3px',
-                        }}
-                    >
-                        {mode === 'login' ? 'Sign Up' : 'Sign In'}
-                    </button>
-                </p>
             </motion.div>
         </div>
     );

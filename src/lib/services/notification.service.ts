@@ -28,12 +28,26 @@ export interface NotificationOrderData {
     trackingUrl?: string | null;
 }
 
+function escapeHtml(value: unknown): string {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 export class NotificationService {
     /**
      * Send Order Confirmation Email
      */
     static async sendOrderConfirmation(order: NotificationOrderData): Promise<{ success: boolean; provider: string; messageId?: string }> {
-        const email = order.customerEmail || 'customer@example.com';
+        const rawEmail = order.customerEmail?.trim() || '';
+        if (!rawEmail || rawEmail.toLowerCase() === 'guest@valleycentia.com') {
+            return { success: false, provider: 'skipped_no_email' };
+        }
+
         const html = this.buildOrderConfirmationHtml(order);
 
         // Check for Resend API key
@@ -50,7 +64,7 @@ export class NotificationService {
                     },
                     body: JSON.stringify({
                         from: fromEmail,
-                        to: [email],
+                        to: [rawEmail],
                         subject: `Order Confirmation #${order.orderNumber} — Valleycentia`,
                         html,
                     }),
@@ -66,7 +80,7 @@ export class NotificationService {
         }
 
         // Safe Fallback: Log transactional dispatch to console and audit stream
-        console.log(`[NotificationService:DISPATCH_LOG] Order #${order.orderNumber} confirmation dispatched to ${email}`);
+        console.log(`[NotificationService:DISPATCH_LOG] Order #${order.orderNumber} confirmation dispatched to ${rawEmail}`);
         return {
             success: true,
             provider: 'internal_logger',
@@ -77,9 +91,55 @@ export class NotificationService {
     /**
      * Send Shipping Update Email
      */
-    static async sendShippingUpdate(order: NotificationOrderData): Promise<{ success: boolean; provider: string }> {
-        const email = order.customerEmail || 'customer@example.com';
-        console.log(`[NotificationService:SHIPPING_UPDATE] Order #${order.orderNumber} marked shipped (Tracking: ${order.trackingNumber || 'N/A'}) to ${email}`);
+    static async sendShippingUpdate(order: NotificationOrderData): Promise<{ success: boolean; provider: string; messageId?: string }> {
+        const rawEmail = order.customerEmail?.trim() || '';
+        if (!rawEmail || rawEmail.toLowerCase() === 'guest@valleycentia.com') {
+            return { success: false, provider: 'skipped_no_email' };
+        }
+
+        const resendApiKey = process.env.RESEND_API_KEY;
+        const fromEmail = process.env.NOTIFICATION_FROM_EMAIL || 'Valleycentia <orders@valleycentia.com>';
+        if (resendApiKey) {
+            try {
+                const safeOrderNo = escapeHtml(order.orderNumber);
+                const safeName = escapeHtml(order.shippingName || 'Customer');
+                const safeTracking = order.trackingNumber ? escapeHtml(order.trackingNumber) : 'N/A';
+                const safeTrackUrl = order.trackingUrl && /^https?:\/\//i.test(order.trackingUrl)
+                    ? escapeHtml(order.trackingUrl)
+                    : null;
+
+                const html = `
+                    <div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:24px;background:#fff;">
+                        <h2 style="margin:0 0 12px;">Your ValleyCentia Order #${safeOrderNo} Has Shipped!</h2>
+                        <p>Hello ${safeName},</p>
+                        <p>Your order is on the way. Tracking Number: <strong>${safeTracking}</strong></p>
+                        ${safeTrackUrl ? `<p><a href="${safeTrackUrl}">Track Your Shipment</a></p>` : ''}
+                    </div>
+                `;
+
+                const res = await fetch('https://api.resend.com/emails', {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${resendApiKey}`,
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        from: fromEmail,
+                        to: [rawEmail],
+                        subject: `Shipping Update for Order #${order.orderNumber} — Valleycentia`,
+                        html,
+                    }),
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    return { success: true, provider: 'resend', messageId: data.id };
+                }
+            } catch (err) {
+                console.error('[NotificationService:RESEND_SHIPPING_ERROR]', err);
+            }
+        }
+
+        console.log(`[NotificationService:SHIPPING_UPDATE] Order #${order.orderNumber} marked shipped (Tracking: ${order.trackingNumber || 'N/A'}) to ${rawEmail}`);
         return { success: true, provider: 'internal_logger' };
     }
 
@@ -87,14 +147,18 @@ export class NotificationService {
      * Responsive HTML Email Template for Order Confirmation
      */
     private static buildOrderConfirmationHtml(order: NotificationOrderData): string {
+        const safeOrderNumber = escapeHtml(order.orderNumber);
+        const safeShippingName = escapeHtml(order.shippingName || 'Customer');
+        const safePaymentMethod = escapeHtml(order.paymentMethod);
+
         const itemsHtml = (order.items || []).map(item => `
             <tr>
                 <td style="padding: 10px 0; border-bottom: 1px solid #eee;">
-                    <strong>${item.name}</strong>${item.size ? ` (${item.size})` : ''}
-                    <div style="font-size: 13px; color: #777;">Qty: ${item.quantity}</div>
+                    <strong>${escapeHtml(item.name)}</strong>${item.size ? ` (${escapeHtml(item.size)})` : ''}
+                    <div style="font-size: 13px; color: #777;">Qty: ${Number(item.quantity) || 1}</div>
                 </td>
                 <td style="padding: 10px 0; border-bottom: 1px solid #eee; text-align: right; font-weight: 600;">
-                    ৳${(item.price * item.quantity).toLocaleString('en-BD')}
+                    ৳${(Number(item.price || 0) * (Number(item.quantity) || 1)).toLocaleString('en-BD')}
                 </td>
             </tr>
         `).join('');
@@ -105,7 +169,7 @@ export class NotificationService {
         <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>Order Confirmation #${order.orderNumber}</title>
+            <title>Order Confirmation #${safeOrderNumber}</title>
         </head>
         <body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f7f7f7; margin: 0; padding: 20px;">
             <div style="max-width: 600px; margin: 0 auto; background: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
@@ -115,14 +179,14 @@ export class NotificationService {
                 </div>
                 
                 <div style="padding: 30px 24px;">
-                    <p style="font-size: 16px; color: #333; margin-top: 0;">Hello ${order.shippingName || 'Customer'},</p>
+                    <p style="font-size: 16px; color: #333; margin-top: 0;">Hello ${safeShippingName},</p>
                     <p style="font-size: 15px; color: #555; line-height: 1.5;">We have received your order and are currently preparing it for dispatch. Your order details are below:</p>
                     
                     <div style="background: #fdfdfd; border: 1px solid #eee; border-radius: 6px; padding: 16px; margin: 20px 0;">
                         <div style="font-size: 14px; color: #888;">Order Number:</div>
-                        <div style="font-size: 18px; font-weight: 700; color: #111; margin-bottom: 12px;">#${order.orderNumber}</div>
+                        <div style="font-size: 18px; font-weight: 700; color: #111; margin-bottom: 12px;">#${safeOrderNumber}</div>
                         <div style="font-size: 14px; color: #888;">Payment Method:</div>
-                        <div style="font-size: 15px; font-weight: 600; color: #111;">${order.paymentMethod}</div>
+                        <div style="font-size: 15px; font-weight: 600; color: #111;">${safePaymentMethod}</div>
                     </div>
 
                     <table style="width: 100%; border-collapse: collapse; margin-top: 20px;">

@@ -58,11 +58,24 @@ const responsiveStyles = `
     }
 
     @media (max-width: 768px) {
+        .sk-shop-banner {
+            background: none !important;
+            padding: 12px 0 0 !important;
+        }
         .sk-shop-header {
             padding: 0 16px !important;
         }
+        .sk-shop-back {
+            background: #e0e0e0 !important;
+            margin-bottom: 0 !important;
+            height: 16px !important;
+        }
+        .sk-shop-title,
+        .sk-shop-sub {
+            display: none !important;
+        }
         .sk-shop-container {
-            padding: 16px 16px 40px !important;
+            padding: 12px 16px 40px !important;
         }
         .sk-gallery {
             flex-direction: column-reverse !important;
@@ -103,15 +116,16 @@ export function ShopGridSkeleton() {
             <style>{responsiveStyles}</style>
             {/* Header Banner */}
             <div
+                className="sk-shop-banner"
                 style={{
                     background: 'linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%)',
                     padding: '48px 0 40px',
                 }}
             >
                 <div className="sk-shop-header">
-                    <div className="shimmer-dark" style={{ width: '120px', height: '14px', borderRadius: '4px', marginBottom: '16px', background: '#2d2d2d' }} />
-                    <div className="shimmer-dark" style={{ width: '320px', height: '36px', borderRadius: '6px', marginBottom: '8px', background: '#2d2d2d' }} />
-                    <div className="shimmer-dark" style={{ width: '220px', height: '16px', borderRadius: '4px', background: '#2d2d2d' }} />
+                    <div className="shimmer-dark sk-shop-back" style={{ width: '120px', height: '14px', borderRadius: '4px', marginBottom: '16px', background: '#2d2d2d' }} />
+                    <div className="shimmer-dark sk-shop-title" style={{ width: '320px', height: '36px', borderRadius: '6px', marginBottom: '8px', background: '#2d2d2d' }} />
+                    <div className="shimmer-dark sk-shop-sub" style={{ width: '220px', height: '16px', borderRadius: '4px', background: '#2d2d2d' }} />
                 </div>
             </div>
 
@@ -404,54 +418,54 @@ export function ProfilePageSkeleton() {
     return (
         <div style={{ minHeight: '80vh', background: '#f8f8f5', fontFamily: "'Inter', sans-serif" }}>
             <style>{responsiveStyles}</style>
-            {/* Hero Banner */}
-            <div style={{ background: 'linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%)', padding: '48px 24px 80px' }}>
-                <div style={{ maxWidth: 900, margin: '0 auto', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <div className="shimmer-dark" style={{ width: '90px', height: '90px', borderRadius: '50%', marginBottom: '16px', background: '#2d2d2d' }} />
-                    <div className="shimmer-dark" style={{ width: '180px', height: '24px', borderRadius: '6px', marginBottom: '6px', background: '#2d2d2d' }} />
-                    <div className="shimmer-dark" style={{ width: '140px', height: '14px', borderRadius: '4px', background: '#2d2d2d' }} />
-                </div>
-            </div>
 
             {/* Content Container */}
-            <div style={{ maxWidth: 900, margin: '-40px auto 0', padding: '0 24px 64px' }}>
-                {/* Stats Row */}
-                <div className="sk-profile-stats">
-                    {Array.from({ length: 3 }).map((_, i) => (
-                        <div
-                            key={i}
-                            style={{
-                                background: '#fff',
-                                borderRadius: '14px',
-                                padding: '20px',
-                                border: '1px solid #f0f0f0',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                alignItems: 'center',
-                                gap: '6px',
-                            }}
-                        >
-                            <div className="shimmer" style={{ width: '22px', height: '22px', borderRadius: '4px', background: '#e0e0e0' }} />
-                            <div className="shimmer" style={{ width: '40px', height: '26px', borderRadius: '4px', background: '#e0e0e0' }} />
-                            <div className="shimmer" style={{ width: '60px', height: '13px', borderRadius: '4px', background: '#e0e0e0' }} />
+            <div style={{ maxWidth: 1140, margin: '0 auto', padding: '24px 20px 64px' }}>
+                {/* Rewards Card Skeleton */}
+                <div
+                    style={{
+                        width: '100%',
+                        height: 180,
+                        borderRadius: 20,
+                        background: 'linear-gradient(135deg, #181b20 0%, #22262e 100%)',
+                        border: '1px solid rgba(255,255,255,0.08)',
+                        padding: '24px',
+                        marginBottom: 24,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                    }}
+                >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
+                        <div className="shimmer-dark" style={{ width: 52, height: 52, borderRadius: '50%', background: '#2d2d2d' }} />
+                        <div>
+                            <div className="shimmer-dark" style={{ width: 140, height: 18, borderRadius: 6, marginBottom: 8, background: '#2d2d2d' }} />
+                            <div className="shimmer-dark" style={{ width: 100, height: 12, borderRadius: 4, background: '#2d2d2d' }} />
                         </div>
-                    ))}
+                    </div>
+                    <div>
+                        <div className="shimmer-dark" style={{ width: '100%', height: 10, borderRadius: 6, marginBottom: 10, background: '#2d2d2d' }} />
+                        <div className="shimmer-dark" style={{ width: 220, height: 12, borderRadius: 4, background: '#2d2d2d' }} />
+                    </div>
                 </div>
 
-                {/* Tabs Panel */}
-                <div className="sk-profile-tabs">
-                    {Array.from({ length: 5 }).map((_, i) => (
-                        <div key={i} className="shimmer" style={{ flex: 1, height: '40px', borderRadius: '10px', background: '#e0e0e0' }} />
-                    ))}
-                </div>
+                {/* Sidebar & Content Skeleton Layout */}
+                <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
+                    {/* Sidebar */}
+                    <div style={{ width: 280, background: '#fff', borderRadius: 16, padding: 12, border: '1px solid #f0f0f0', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        {Array.from({ length: 6 }).map((_, i) => (
+                            <div key={i} className="shimmer" style={{ width: '100%', height: 44, borderRadius: 10, background: '#f5f5f5' }} />
+                        ))}
+                    </div>
 
-                {/* Content Panel Block */}
-                <div style={{ background: '#fff', borderRadius: '16px', padding: '24px 28px', border: '1px solid #f0f0f0' }}>
-                    <div className="shimmer" style={{ width: '150px', height: '18px', borderRadius: '4px', marginBottom: '20px', background: '#e0e0e0' }} />
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                        <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
-                        <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
-                        <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
+                    {/* Content Panel Block */}
+                    <div style={{ flex: 1, background: '#fff', borderRadius: '16px', padding: '24px 28px', border: '1px solid #f0f0f0' }}>
+                        <div className="shimmer" style={{ width: '150px', height: '18px', borderRadius: '4px', marginBottom: '20px', background: '#e0e0e0' }} />
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                            <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
+                            <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
+                            <div className="shimmer" style={{ width: '100%', height: '36px', borderRadius: '8px', background: '#fafafa' }} />
+                        </div>
                     </div>
                 </div>
             </div>

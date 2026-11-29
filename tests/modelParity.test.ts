@@ -23,6 +23,7 @@ const SHARED_MODELS = [
     'NavLink',
     'Order',
     'Product',
+    'PromoBanner',
     'Review',
     'SiteSetting',
     'User',

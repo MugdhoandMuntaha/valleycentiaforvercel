@@ -34,6 +34,7 @@ export interface IReview extends Document {
     isVerified: boolean;
     isApproved: boolean;
     helpfulCount: number;
+    helpfulVoterIds?: string[];
     images: IReviewImage[];
     // Soft delete & audit trail
     status: 'active' | 'deleted' | 'hidden' | 'reported';
@@ -62,6 +63,7 @@ const ReviewSchema = new Schema<IReview>(
         isVerified: { type: Boolean, default: false },
         isApproved: { type: Boolean, default: false },
         helpfulCount: { type: Number, default: 0 },
+        helpfulVoterIds: { type: [String], default: [] },
         images: [ReviewImageSchema],
         status: {
             type: String,

@@ -3,6 +3,7 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import GoogleProvider from 'next-auth/providers/google';
 import connectToDatabase from '@/lib/mongodb';
 import User from '@/lib/models/User';
+import { isUserAdmin } from '@/lib/authUtils';
 
 export const authOptions: AuthOptions = {
     providers: [
@@ -14,17 +15,26 @@ export const authOptions: AuthOptions = {
                 password: { label: 'Password', type: 'password' },
             },
             async authorize(credentials) {
-                if (!credentials?.email || !credentials?.password) {
+                const normalizedEmail = credentials?.email?.trim().toLowerCase();
+                if (!normalizedEmail || !credentials?.password) {
                     throw new Error('Please enter email and password');
                 }
 
                 await connectToDatabase();
 
                 // Need to explicitly select password since it's excluded by default
-                const user = await User.findOne({ email: credentials.email.toLowerCase() }).select('+password');
+                const user = await User.findOne({ email: normalizedEmail }).select('+password');
 
                 if (!user) {
                     throw new Error('No account found with this email');
+                }
+
+                if (user.status === 'suspended') {
+                    throw new Error('Your account has been suspended. Please contact support.');
+                }
+
+                if (!isUserAdmin({ userId: user._id.toString(), email: user.email, role: user.role })) {
+                    throw new Error('Access denied. Only administrators can access the OMS panel.');
                 }
 
                 if (!user.password) {
@@ -66,43 +76,94 @@ export const authOptions: AuthOptions = {
         error: '/auth',
     },
 
+    cookies: {
+        sessionToken: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.session-token`,
+            options: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+        callbackUrl: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.callback-url`,
+            options: {
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+        csrfToken: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Host-' : ''}vc-oms.csrf-token`,
+            options: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+        pkceCodeVerifier: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.pkce.code_verifier`,
+            options: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+        state: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.state`,
+            options: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+        nonce: {
+            name: `${process.env.NEXTAUTH_URL?.startsWith('https://') ? '__Secure-' : ''}vc-oms.nonce`,
+            options: {
+                httpOnly: true,
+                sameSite: 'lax',
+                path: '/',
+                secure: Boolean(process.env.NEXTAUTH_URL?.startsWith('https://')),
+            },
+        },
+    },
+
     callbacks: {
         async signIn({ user, account }) {
             if (account?.provider === 'google') {
+                const email = user.email?.trim().toLowerCase();
+                if (!email) return false;
+
                 await connectToDatabase();
 
-                // Find or create user for Google sign-in
-                const existingUser = await User.findOne({ email: user.email?.toLowerCase() });
+                const existingUser = await User.findOne({ email });
+                if (!existingUser || existingUser.status === 'suspended') {
+                    return false;
+                }
 
-                if (!existingUser) {
-                    const newUser = await User.create({
-                        email: user.email?.toLowerCase(),
-                        fullName: user.name || null,
-                        displayName: user.name || user.email?.split('@')[0] || null,
-                        avatarUrl: user.image || null,
-                        provider: 'google',
-                        isEmailVerified: true,
-                        role: 'customer',
-                    });
-                    // Attach the MongoDB _id to the user object for the jwt callback
-                    user.id = newUser._id.toString();
-                } else {
-                    user.id = existingUser._id.toString();
-                    // Update avatar if changed
-                    if (user.image && user.image !== existingUser.avatarUrl) {
-                        existingUser.avatarUrl = user.image;
-                        await existingUser.save();
-                    }
+                if (!isUserAdmin({ userId: existingUser._id.toString(), email: existingUser.email, role: existingUser.role })) {
+                    return false;
+                }
+
+                user.id = existingUser._id.toString();
+                // Update avatar if changed
+                if (user.image && user.image !== existingUser.avatarUrl) {
+                    existingUser.avatarUrl = user.image;
+                    await existingUser.save();
                 }
             }
             return true;
         },
 
-        async jwt({ token, user, trigger, session }) {
+        async jwt({ token, user, trigger }) {
             // On initial sign-in, attach user data
             if (user) {
                 await connectToDatabase();
-                const dbUser = await User.findOne({ email: user.email?.toLowerCase() }).select('_id').lean();
+                const dbUser = await User.findOne({ email: user.email?.trim().toLowerCase() }).select('_id').lean();
                 if (dbUser) {
                     token.userId = dbUser._id.toString();
                 } else {
@@ -110,22 +171,19 @@ export const authOptions: AuthOptions = {
                 }
             }
 
-            // Fetch role from database (cached in token, refreshed on update trigger)
+            // Always read authoritative role/status from database (never trust client session update payloads)
             if (token.userId && (!token.role || trigger === 'update')) {
                 await connectToDatabase();
-                const dbUser = await User.findById(token.userId).select('role fullName displayName avatarUrl createdAt').lean();
-                if (dbUser) {
+                const dbUser = await User.findById(token.userId).select('role status fullName displayName avatarUrl createdAt').lean();
+                if (!dbUser || dbUser.status === 'suspended') {
+                    token.role = 'suspended';
+                } else {
                     token.role = (dbUser.role || 'customer').toLowerCase();
                     token.fullName = dbUser.fullName;
                     token.displayName = dbUser.displayName;
                     token.avatarUrl = dbUser.avatarUrl;
                     token.createdAt = dbUser.createdAt ? dbUser.createdAt.toISOString() : null;
                 }
-            }
-
-            // Allow session updates to propagate
-            if (trigger === 'update' && session) {
-                if (session.role) token.role = session.role;
             }
 
             return token;

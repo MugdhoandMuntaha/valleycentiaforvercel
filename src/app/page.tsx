@@ -1,9 +1,10 @@
+import { Fragment } from 'react';
 import HeroCarousel from '@/components/HeroCarousel';
 import BrandScrollingRibbon from '@/components/BrandScrollingRibbon';
 import ProductCarouselSection from '@/components/ProductCarouselSection';
 import BrandsThatLead from '@/components/BrandsThatLead';
 import AdBannerGrid, { type AdBanner } from '@/components/AdBannerGrid';
-import { getHeroSlides, getHomepageSections, getBrands, getSiteSetting } from '@/lib/db/queries';
+import { getHeroSlides, getHomepageSections, getBrands, getSiteSetting, getPromoBanners } from '@/lib/db/queries';
 import type { SectionProductCard } from '@/lib/db/queries';
 import type { SectionProduct } from '@/data/homeSections';
 
@@ -13,12 +14,14 @@ function toSectionProduct(p: SectionProductCard): SectionProduct {
   const primaryBadge = badges?.find((b) => b.label) || badges?.[0];
   const badgeText = p.custom_badge_text || (primaryBadge ? (primaryBadge.label || primaryBadge.badge).replace(/_/g, ' ').toUpperCase() : undefined);
   const badgeColor = p.custom_badge_color || primaryBadge?.color || undefined;
+  const subtitle = (p.subtitle || p.short_description || '') as string;
   return {
     id: p.id,
     slug: (p.slug as string) || '',
     image: (p.primary_image_url as string) || '/no-image.svg',
     title: (p.name as string) || '',
-    description: (p.short_description as string) || '',
+    subtitle,
+    description: subtitle,
     price: Math.ceil(Number(p.base_price) || 0),
     originalPrice: p.compare_at_price ? Math.ceil(Number(p.compare_at_price)) : undefined,
     discountPercent: p.discount_percent ? Number(p.discount_percent) : undefined,
@@ -49,10 +52,11 @@ export const revalidate = 60; // Regenerate homepage at most once every 60 secon
 
 export default async function HomePage() {
   // Fetch all data server-side in parallel
-  const [slides, sections, brands, adBannersVal] = await Promise.all([
+  const [slides, sections, brands, promoBanners, adBannersVal] = await Promise.all([
     getHeroSlides(),
     getHomepageSections(),
     getBrands(),
+    getPromoBanners(),
     getSiteSetting('ad_banners'),
   ]);
 
@@ -71,8 +75,15 @@ export default async function HomePage() {
 
   // Map hero slides
   const heroSlides = slides.map((s) => ({
-    image: s.image_url,
+    image: s.image_url || undefined,
     mobileImage: s.mobile_image_url || undefined,
+    video: s.video_url || undefined,
+    videoPoster: s.video_poster_url || undefined,
+    mobileVideo: s.mobile_video_url || undefined,
+    title: s.title || undefined,
+    subtitle: s.subtitle || undefined,
+    ctaText: s.cta_text || undefined,
+    textColor: s.text_color || '#ffffff',
     alt: s.image_alt || s.title,
     background: s.background_color || '#f0efed',
     link: s.cta_link || undefined,
@@ -98,6 +109,11 @@ export default async function HomePage() {
     NON_PRODUCT_SECTION_TYPES.includes(s.section_type) || (s.products && s.products.length > 0)
   );
 
+  // Check if power_care_duos is among the active sections
+  const hasPowerCareDuo = activeSections.some(
+    s => s.section_type === 'power_care_duos' || s.title?.toLowerCase().includes('power care duo')
+  );
+
   return (
     <>
       {/* ===== HERO CAROUSEL ===== */}
@@ -115,7 +131,7 @@ export default async function HomePage() {
         if (section.section_type === 'brands_that_lead') {
           return (
             <div key={section.id}>
-              <AdBannerGrid ads={customAds} />
+              {!hasPowerCareDuo && <AdBannerGrid banners={promoBanners} ads={customAds} />}
               <BrandsThatLead
                 brands={brandCards}
                 background={section.background_color || '#f9f9f6'}
@@ -124,7 +140,7 @@ export default async function HomePage() {
           );
         }
 
-
+        const isPowerCareDuo = section.section_type === 'power_care_duos' || section.title?.toLowerCase().includes('power care duo');
 
         // Default to ProductCarouselSection for other types (best_sellers, new_launches, power_care_duos, custom)
         const sectionSlug = section.section_type && section.section_type !== 'custom'
@@ -134,7 +150,7 @@ export default async function HomePage() {
           ? section.cta_link
           : `/shop?section=${sectionSlug}`;
 
-        return (
+        const carousel = (
           <ProductCarouselSection
             key={section.id}
             title={section.title}
@@ -144,9 +160,23 @@ export default async function HomePage() {
             viewAllHref={viewAllUrl}
           />
         );
+
+        if (isPowerCareDuo) {
+          return (
+            <Fragment key={section.id}>
+              <AdBannerGrid banners={promoBanners} ads={customAds} />
+              {carousel}
+            </Fragment>
+          );
+        }
+
+        return carousel;
       })}
 
-
+      {/* Fallback if neither power_care_duos nor brands_that_lead are in active sections */}
+      {!hasPowerCareDuo && !activeSections.some(s => s.section_type === 'brands_that_lead') && (
+        <AdBannerGrid banners={promoBanners} ads={customAds} />
+      )}
     </>
   );
 }

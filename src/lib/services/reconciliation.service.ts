@@ -48,7 +48,8 @@ export class PaymentReconciliationService {
 
         const pendingOrders = await Order.find({
             paymentMethod: 'credit_card',
-            status: 'pending',
+            paymentStatus: 'pending',
+            status: { $in: ['pending', 'on_hold'] },
             createdAt: { $gte: oneDayAgo, $lte: fifteenMinutesAgo },
             isDeleted: { $ne: true },
         }).lean();
@@ -67,7 +68,14 @@ export class PaymentReconciliationService {
                     ? `https://sandbox.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php?tran_id=${encodeURIComponent(tran_id)}&store_id=${encodeURIComponent(store_id)}&store_passwd=${encodeURIComponent(store_passwd)}&format=json`
                     : `https://securepay.sslcommerz.com/validator/api/merchantTransIDvalidationAPI.php?tran_id=${encodeURIComponent(tran_id)}&store_id=${encodeURIComponent(store_id)}&store_passwd=${encodeURIComponent(store_passwd)}&format=json`;
 
-                const res = await fetch(queryUrl);
+                const controller = new AbortController();
+                const timer = setTimeout(() => controller.abort(), 10_000);
+                let res: Response;
+                try {
+                    res = await fetch(queryUrl, { signal: controller.signal });
+                } finally {
+                    clearTimeout(timer);
+                }
                 if (!res.ok) {
                     result.skipped++;
                     continue;
@@ -77,11 +85,18 @@ export class PaymentReconciliationService {
                 const element = Array.isArray(data?.element) ? data.element[0] : data?.element;
 
                 if (element && (element.status === 'VALID' || element.status === 'VALIDATED')) {
+                    const elemAmount = element.amount !== undefined && element.amount !== null ? Number(element.amount) : null;
+                    if (elemAmount !== null && (!Number.isFinite(elemAmount) || Math.abs(elemAmount - Number(order.total || 0)) > 1)) {
+                        result.skipped++;
+                        continue;
+                    }
+
                     // Gateway confirmed payment was successful -> idempotently capture
                     await OrderService.confirmOnlinePayment({
                         tran_id,
                         val_id: element.val_id || null,
                         status: element.status,
+                        verifiedByReconciliation: true,
                     });
 
                     result.recovered++;
@@ -93,7 +108,7 @@ export class PaymentReconciliationService {
                     });
                 } else if (element && (element.status === 'FAILED' || element.status === 'CANCELLED')) {
                     await Order.updateOne({ _id: order._id }, {
-                        $set: { status: 'failed', paymentStatus: 'failed' },
+                        $set: { status: 'failed', paymentStatus: 'failed', idempotencyKey: null },
                         $push: { statusHistory: { status: 'failed', note: `Reconciled: Gateway status ${element.status}` } },
                     });
 

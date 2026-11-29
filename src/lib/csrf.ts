@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 
 /**
  * Validates request Origin/Referer to prevent Cross-Site Request Forgery (CSRF).
@@ -42,7 +42,7 @@ export function validateCsrfOrigin(req: NextRequest): boolean {
             }
 
             // Local development hosts
-            if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+            if (process.env.NODE_ENV !== 'production' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
                 return true;
             }
         } catch {

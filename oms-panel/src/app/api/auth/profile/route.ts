@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import connectToDatabase from '@/lib/mongodb';
 import User from '@/lib/models/User';
+import { sanitizeNoSql } from '@/lib/sanitize';
 
 export async function PATCH(req: NextRequest) {
     try {
@@ -12,7 +13,17 @@ export async function PATCH(req: NextRequest) {
         }
 
         const userId = (session.user as Record<string, unknown>).id as string;
-        const updates = await req.json();
+        const rawUpdates = await req.json();
+        const updates = sanitizeNoSql(rawUpdates) as Record<string, unknown>;
+
+        if (updates.password !== undefined) {
+            if (typeof updates.password !== 'string' || updates.password.length < 8 || updates.password.length > 128) {
+                return NextResponse.json(
+                    { error: 'Password must be between 8 and 128 characters' },
+                    { status: 400 }
+                );
+            }
+        }
 
         await connectToDatabase();
 
@@ -20,17 +31,37 @@ export async function PATCH(req: NextRequest) {
         if (!user) {
             return NextResponse.json({ error: 'User not found' }, { status: 404 });
         }
+        if (user.status === 'suspended') {
+            return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
+        }
 
-        // Apply profile updates
-        if (updates.full_name !== undefined) user.fullName = updates.full_name;
-        if (updates.display_name !== undefined) user.displayName = updates.display_name;
-        if (updates.phone !== undefined) user.phone = updates.phone;
-        if (updates.avatar_url !== undefined) user.avatarUrl = updates.avatar_url;
-        if (updates.date_of_birth !== undefined) user.dateOfBirth = updates.date_of_birth;
-        if (updates.gender !== undefined) user.gender = updates.gender;
+        // Apply profile updates (explicit string/type validation)
+        if (updates.full_name !== undefined) {
+            user.fullName = typeof updates.full_name === 'string' ? updates.full_name.trim().slice(0, 120) || null : null;
+        }
+        if (updates.display_name !== undefined) {
+            user.displayName = typeof updates.display_name === 'string' ? updates.display_name.trim().slice(0, 80) || null : null;
+        }
+        if (updates.phone !== undefined) {
+            user.phone = typeof updates.phone === 'string' ? updates.phone.trim().slice(0, 30) || null : null;
+        }
+        if (updates.avatar_url !== undefined) {
+            user.avatarUrl = typeof updates.avatar_url === 'string' ? updates.avatar_url.trim().slice(0, 500) || null : null;
+        }
+        if (updates.date_of_birth !== undefined) {
+            if (updates.date_of_birth === null || updates.date_of_birth === '') {
+                user.dateOfBirth = null;
+            } else if (typeof updates.date_of_birth === 'string') {
+                const d = new Date(updates.date_of_birth);
+                if (!isNaN(d.getTime())) user.dateOfBirth = d;
+            }
+        }
+        if (updates.gender !== undefined) {
+            user.gender = typeof updates.gender === 'string' ? updates.gender.trim().slice(0, 30) || null : null;
+        }
 
-        // Apply password update if provided
-        if (updates.password !== undefined) {
+        // Apply password update if validated above
+        if (typeof updates.password === 'string') {
             user.password = updates.password;
         }
 
@@ -57,6 +88,9 @@ export async function GET() {
 
         if (!user) {
             return NextResponse.json({ error: 'User not found' }, { status: 404 });
+        }
+        if (user.status === 'suspended') {
+            return NextResponse.json({ error: 'Account suspended' }, { status: 403 });
         }
 
         return NextResponse.json({

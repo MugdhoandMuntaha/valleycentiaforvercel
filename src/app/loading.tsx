@@ -5,7 +5,7 @@ export default function RootLoading() {
         <div style={{ minHeight: '100vh', background: '#fafafa', paddingBottom: '64px', fontFamily: "'Inter', sans-serif" }}>
             {/* Shimmering Banner */}
             <div 
-                className="shimmer-dark" 
+                className="shimmer-dark hero-skeleton-banner" 
                 style={{ 
                     width: '100%', 
                     height: '45vh', 
