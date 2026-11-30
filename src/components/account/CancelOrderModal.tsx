@@ -2,12 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, AlertTriangle, Loader2, Clock, Send } from 'lucide-react';
+import { X, AlertTriangle, Loader2, XCircle } from 'lucide-react';
 import type { UserOrder } from '@/lib/db/queries/types';
 import {
     CANCELLATION_PRESET_REASONS,
-    DEFAULT_CANCELLATION_AUTO_CANCEL_MINUTES,
-    canCustomerRequestCancellation,
+    canCustomerCancelOrder,
 } from '@/lib/cancellationUtils';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
 
@@ -16,29 +15,27 @@ export interface CancellationProductContext {
     productName?: string | null;
 }
 
-export interface RequestCancellationModalProps {
+export interface CancelOrderModalProps {
     isOpen: boolean;
     onClose: () => void;
     order: UserOrder | null;
     productContext?: CancellationProductContext | null;
     useTrackEndpoint?: boolean;
     guestPhone?: string | null;
-    autoCancelMinutes?: number;
     onSuccess?: (updatedOrder: UserOrder) => void;
     onExpiredOrLocked?: () => void;
 }
 
-export default function RequestCancellationModal({
+export default function CancelOrderModal({
     isOpen,
     onClose,
     order,
     productContext = null,
     useTrackEndpoint = false,
     guestPhone = null,
-    autoCancelMinutes = DEFAULT_CANCELLATION_AUTO_CANCEL_MINUTES,
     onSuccess,
     onExpiredOrLocked,
-}: RequestCancellationModalProps) {
+}: CancelOrderModalProps) {
     const [selectedPreset, setSelectedPreset] = useState<string>('');
     const [reason, setReason] = useState<string>('');
     const [submitting, setSubmitting] = useState(false);
@@ -47,7 +44,7 @@ export default function RequestCancellationModal({
     useOverlayHistory({
         isOpen,
         onClose,
-        overlayId: `request-cancellation-${order?.id || 'modal'}`,
+        overlayId: `cancel-order-${order?.id || 'modal'}`,
     });
 
     useEffect(() => {
@@ -60,7 +57,7 @@ export default function RequestCancellationModal({
 
     if (!isOpen || !order || typeof document === 'undefined') return null;
 
-    const eligibility = canCustomerRequestCancellation(order);
+    const eligibility = canCustomerCancelOrder(order);
 
     const handleSelectPreset = (preset: string) => {
         setSelectedPreset(preset);
@@ -85,8 +82,8 @@ export default function RequestCancellationModal({
 
         try {
             const endpoint = useTrackEndpoint
-                ? '/api/orders/track/cancel-request'
-                : `/api/orders/${encodeURIComponent(order.id)}/cancel-request`;
+                ? '/api/orders/track/cancel'
+                : `/api/orders/${encodeURIComponent(order.id)}/cancel`;
 
             const payload = useTrackEndpoint
                 ? {
@@ -114,7 +111,7 @@ export default function RequestCancellationModal({
             };
 
             if (!res.ok) {
-                setError(json.error || 'Could not submit cancellation request.');
+                setError(json.error || 'Could not cancel this order.');
                 if (res.status === 409 && onExpiredOrLocked) {
                     onExpiredOrLocked();
                 }
@@ -126,7 +123,7 @@ export default function RequestCancellationModal({
             }
             onClose();
         } catch {
-            setError('Network error while submitting cancellation request. Please try again.');
+            setError('Network error while cancelling order. Please try again.');
         } finally {
             setSubmitting(false);
         }
@@ -136,7 +133,7 @@ export default function RequestCancellationModal({
         <div
             role="dialog"
             aria-modal="true"
-            aria-labelledby="cancel-req-modal-title"
+            aria-labelledby="cancel-order-modal-title"
             onClick={() => {
                 if (!submitting) onClose();
             }}
@@ -171,11 +168,11 @@ export default function RequestCancellationModal({
                 {/* Header */}
                 <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
                     <div>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: '#9a6b00', textTransform: 'uppercase', letterSpacing: 0.7 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#dc2626', textTransform: 'uppercase', letterSpacing: 0.7 }}>
                             Order #{order.order_number}
                         </div>
                         <h3
-                            id="cancel-req-modal-title"
+                            id="cancel-order-modal-title"
                             style={{
                                 fontFamily: "'Outfit', sans-serif",
                                 fontSize: 20,
@@ -184,14 +181,14 @@ export default function RequestCancellationModal({
                                 color: '#1a1a1a',
                             }}
                         >
-                            Request Order Cancellation
+                            Cancel Order
                         </h3>
                     </div>
                     <button
                         type="button"
                         onClick={onClose}
                         disabled={submitting}
-                        aria-label="Close cancellation popup"
+                        aria-label="Close cancel popup"
                         style={{
                             width: 34,
                             height: 34,
@@ -228,14 +225,14 @@ export default function RequestCancellationModal({
                     </div>
                 )}
 
-                {/* Pending / OMS SLA notice */}
+                {/* Pending-only notice */}
                 <div
                     style={{
                         padding: '10px 14px',
                         borderRadius: 12,
-                        background: 'rgba(245, 197, 24, 0.12)',
-                        border: '1px solid rgba(245, 197, 24, 0.45)',
-                        color: '#6b4f00',
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        border: '1px solid rgba(239, 68, 68, 0.28)',
+                        color: '#991b1b',
                         fontSize: 12,
                         lineHeight: 1.5,
                         display: 'flex',
@@ -244,11 +241,9 @@ export default function RequestCancellationModal({
                         marginBottom: 16,
                     }}
                 >
-                    <Clock size={16} style={{ marginTop: 2, flexShrink: 0 }} />
+                    <AlertTriangle size={16} style={{ marginTop: 2, flexShrink: 0 }} />
                     <div>
-                        Available only while your order is <strong>Pending</strong>. Once submitted, our OMS team has{' '}
-                        <strong>{autoCancelMinutes} minutes</strong> to review it — if that time limit expires, your order will be{' '}
-                        <strong>automatically cancelled</strong>. Once an order is confirmed, cancellation requests are locked.
+                        Available only while your order is <strong>Pending</strong>. Confirming below will cancel this order immediately. Once confirmed by our team, orders cannot be cancelled.
                     </div>
                 </div>
 
@@ -399,9 +394,9 @@ export default function RequestCancellationModal({
                                 {submitting ? (
                                     <Loader2 size={14} style={{ animation: 'spin 1s linear infinite' }} />
                                 ) : (
-                                    <Send size={14} />
+                                    <XCircle size={14} />
                                 )}
-                                {submitting ? 'Submitting...' : 'Submit Cancellation Request'}
+                                {submitting ? 'Cancelling...' : 'Cancel Order'}
                             </button>
                         </div>
                     </form>

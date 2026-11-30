@@ -13,9 +13,9 @@ import AccountPageHeading from '@/components/account/AccountPageHeading';
 import OrderRewardsBox from '@/components/account/OrderRewardsBox';
 import DeliveryTimeline from '@/components/account/DeliveryTimeline';
 import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
-import RequestCancellationModal, {
+import CancelOrderModal, {
     type CancellationProductContext,
-} from '@/components/account/RequestCancellationModal';
+} from '@/components/account/CancelOrderModal';
 
 const PREVIEW_ORDER: UserOrder = {
     id: 'mock_preview_order',
@@ -260,7 +260,7 @@ export default function OrderTrackingDetailPage() {
                 }}
             />
 
-            <RequestCancellationModal
+            <CancelOrderModal
                 isOpen={cancelModalOpen}
                 onClose={() => {
                     setCancelModalOpen(false);

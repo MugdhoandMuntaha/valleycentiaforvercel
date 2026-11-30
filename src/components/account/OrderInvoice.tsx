@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import type { UserOrder } from '@/lib/db/queries';
 import { formatMoney, resolvePaymentBanner } from './invoiceUtils';
-import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
+import { canCustomerCancelOrder } from '@/lib/cancellationUtils';
 
 export interface OrderInvoiceProps {
     order: UserOrder;
@@ -18,7 +18,7 @@ export interface OrderInvoiceProps {
 
 export default function OrderInvoice({ order, showPrintButton = true, onRequestProductCancel }: OrderInvoiceProps) {
     const canCancelItem = Boolean(
-        onRequestProductCancel && order && canCustomerRequestCancellation(order).allowed
+        onRequestProductCancel && order && canCustomerCancelOrder(order).allowed
     );
     if (!order) return null;
 
@@ -453,7 +453,7 @@ export default function OrderInvoice({ order, showPrintButton = true, onRequestP
                                             }}
                                         >
                                             <XCircle size={11} />
-                                            Request Cancellation
+                                            Cancel
                                         </button>
                                     )}
                                 </div>
@@ -549,7 +549,7 @@ export default function OrderInvoice({ order, showPrintButton = true, onRequestP
                                             }}
                                         >
                                             <XCircle size={11} />
-                                            Request Cancellation
+                                            Cancel
                                         </button>
                                     )}
                                 </div>

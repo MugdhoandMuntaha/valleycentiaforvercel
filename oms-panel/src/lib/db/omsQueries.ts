@@ -48,7 +48,6 @@ import {
     updateOrderStatusInternal,
     syncCourierStatusInternal,
     autoAssignOrdersInternal,
-    processExpiredCancellationRequestsInternal,
 } from '@/lib/db/omsInternal';
 
 // Prevent tree-shaking from removing these models so they register in Mongoose populate
@@ -156,19 +155,10 @@ export interface AdminOrderListItem {
         is_overdue: boolean;
         overdue_minutes: number;
     } | null;
-    cancellation_request?: {
-        status: 'none' | 'pending' | 'approved' | 'rejected' | 'auto_cancelled';
-        reason: string | null;
-        product_id?: string | null;
-        product_name?: string | null;
-        requested_at: string | null;
-        deadline_at: string | null;
-        resolved_at?: string | null;
-        resolved_by?: string | null;
-        resolution_note?: string | null;
-    } | null;
     tracking_number: string | null;
     tracking_url: string | null;
+    cancelled_at: string | null;
+    cancellation_reason: string | null;
     items_count: number;
     order_items: AdminOrderItem[];
     status_history: AdminStatusHistory[];
@@ -317,17 +307,6 @@ interface RawOrderDoc {
     deliveredAt?: Date | null;
     cancelledAt?: Date | null;
     cancellationReason?: string | null;
-    cancellationRequest?: {
-        status?: 'none' | 'pending' | 'approved' | 'rejected' | 'auto_cancelled';
-        reason?: string | null;
-        productId?: mongoose.Types.ObjectId | null;
-        productName?: string | null;
-        requestedAt?: Date | null;
-        deadlineAt?: Date | null;
-        resolvedAt?: Date | null;
-        resolvedBy?: string | null;
-        resolutionNote?: string | null;
-    } | null;
     transactionId?: string | null;
     stockDeducted?: boolean;
     stockRestored?: boolean;
@@ -415,21 +394,10 @@ function mapRawOrderToListItem(o: RawOrderDoc): AdminOrderListItem {
                 overdue_minutes: overdueMinutes,
             };
         })(),
-        cancellation_request: o.cancellationRequest && o.cancellationRequest.status && o.cancellationRequest.status !== 'none'
-            ? {
-                status: o.cancellationRequest.status,
-                reason: o.cancellationRequest.reason || null,
-                product_id: o.cancellationRequest.productId ? String(o.cancellationRequest.productId) : null,
-                product_name: o.cancellationRequest.productName || null,
-                requested_at: o.cancellationRequest.requestedAt ? new Date(o.cancellationRequest.requestedAt).toISOString() : null,
-                deadline_at: o.cancellationRequest.deadlineAt ? new Date(o.cancellationRequest.deadlineAt).toISOString() : null,
-                resolved_at: o.cancellationRequest.resolvedAt ? new Date(o.cancellationRequest.resolvedAt).toISOString() : null,
-                resolved_by: o.cancellationRequest.resolvedBy || null,
-                resolution_note: o.cancellationRequest.resolutionNote || null,
-            }
-            : null,
         tracking_number: o.trackingNumber || null,
         tracking_url: o.trackingUrl || null,
+        cancelled_at: o.cancelledAt ? new Date(o.cancelledAt).toISOString() : null,
+        cancellation_reason: o.cancellationReason || null,
         items_count: (o.orderItems || []).reduce((acc: number, item: RawOrderItem) => acc + (item.quantity || 1), 0),
         order_items: (o.orderItems || []).map((item: RawOrderItem) => ({
             id: String(item._id),
@@ -464,7 +432,6 @@ function mapRawOrderToListItem(o: RawOrderDoc): AdminOrderListItem {
 export async function getOrdersList(rawParams: GetOrdersListParams = {}): Promise<GetOrdersListResult> {
     await verifyAdminAuth();
     await connectToDatabase();
-    await processExpiredCancellationRequestsInternal();
     const params = sanitizeNoSql(rawParams);
 
     const page = Math.max(1, Number(params.page) || 1);
@@ -476,10 +443,7 @@ export async function getOrdersList(rawParams: GetOrdersListParams = {}): Promis
     };
     const andGroups: Record<string, unknown>[] = [];
 
-    if (params.status && params.status === 'cancellation_requests') {
-        query.status = 'pending';
-        query['cancellationRequest.status'] = 'pending';
-    } else if (params.status && params.status !== 'all') {
+    if (params.status && params.status !== 'all') {
         query.status = params.status;
     }
 
@@ -701,7 +665,8 @@ export async function getOrdersList(rawParams: GetOrdersListParams = {}): Promis
                     courier: 1,
                     scheduledFor: 1,
                     followUp: 1,
-                    cancellationRequest: 1,
+                    cancelledAt: 1,
+                    cancellationReason: 1,
                     trackingNumber: 1,
                     trackingUrl: 1,
                     orderItems: 1,
@@ -899,16 +864,6 @@ export async function getOrderStatusCounts(
         counts.unassigned = 0;
     }
 
-    try {
-        counts.cancellation_requests = await Order.countDocuments({
-            isDeleted: { $ne: true },
-            status: 'pending',
-            'cancellationRequest.status': 'pending',
-        });
-    } catch {
-        counts.cancellation_requests = 0;
-    }
-
     return counts;
 }
 
@@ -917,7 +872,6 @@ export async function getAdminOrderById(id: string): Promise<AdminOrderDetail | 
     await connectToDatabase();
     if (!mongoose.Types.ObjectId.isValid(id)) return null;
 
-    await processExpiredCancellationRequestsInternal({ _id: new mongoose.Types.ObjectId(id) });
     const raw = await Order.findOne({ _id: id, isDeleted: { $ne: true } }).lean();
     if (!raw) return null;
     const o = raw as unknown as RawOrderDoc;
@@ -970,85 +924,6 @@ export async function updateOrderStatus(
         name: adminInfo.name,
         isSystem: false,
     });
-}
-
-export async function approveCancellationRequestAction(
-    orderId: string,
-    note?: string
-): Promise<{ error: string | null }> {
-    const adminInfo = await verifyAdminAuth();
-    await connectToDatabase();
-    if (!mongoose.Types.ObjectId.isValid(orderId)) {
-        return { error: 'Invalid order ID' };
-    }
-    const ord = await Order.findOne({ _id: orderId, isDeleted: { $ne: true } })
-        .select('status cancellationRequest')
-        .lean();
-    if (!ord) {
-        return { error: 'Order not found' };
-    }
-    if (ord.status !== 'pending') {
-        return { error: `Order is already "${ord.status}" and cannot be cancelled as a pending request.` };
-    }
-
-    const reasonText =
-        note?.trim() ||
-        ord.cancellationRequest?.reason ||
-        `Cancelled by OMS admin (${adminInfo.name}) per customer cancellation request`;
-
-    return updateOrderStatusInternal(orderId, 'cancelled', reasonText, {
-        userId: adminInfo.userId,
-        name: adminInfo.name,
-        isSystem: false,
-    });
-}
-
-export async function getCancellationSlaConfigAction(): Promise<{ autoCancelMinutes: number }> {
-    await verifyAdminAuth();
-    await connectToDatabase();
-    try {
-        const setting = await SiteSetting.findOne({ key: 'cancellation_sla' }).lean();
-        const val = setting?.value as { autoCancelMinutes?: unknown } | undefined;
-        const parsed = Number(val?.autoCancelMinutes);
-        if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1440) {
-            return { autoCancelMinutes: Math.round(parsed) };
-        }
-    } catch {
-        // fallback cleanly
-    }
-    const envVal = Number(process.env.CANCELLATION_AUTO_CANCEL_MINUTES);
-    return {
-        autoCancelMinutes: Number.isFinite(envVal) && envVal >= 1 && envVal <= 1440 ? Math.round(envVal) : 30,
-    };
-}
-
-export async function updateCancellationSlaConfigAction(
-    autoCancelMinutes: number
-): Promise<{ success: boolean; autoCancelMinutes: number; error?: string }> {
-    await verifyAdminAuth();
-    await connectToDatabase();
-    const num = Number(autoCancelMinutes);
-    if (!Number.isFinite(num) || num < 1 || num > 1440) {
-        return {
-            success: false,
-            autoCancelMinutes: 30,
-            error: 'Time limit must be between 1 and 1440 minutes (24 hours).',
-        };
-    }
-    const cleanMinutes = Math.round(num);
-    await SiteSetting.findOneAndUpdate(
-        { key: 'cancellation_sla' },
-        {
-            $set: {
-                value: { autoCancelMinutes: cleanMinutes },
-                description: 'OMS Admin SLA time limit (in minutes) before pending cancellation requests auto-cancel.',
-                updatedAt: new Date(),
-            },
-        },
-        { upsert: true, new: true }
-    );
-    revalidatePath('/admin/orders');
-    return { success: true, autoCancelMinutes: cleanMinutes };
 }
 
 export async function updateOrderPaymentStatus(id: string, paymentStatus: string): Promise<{ error: string | null }> {

@@ -9,9 +9,8 @@ import { useAuth } from '@/lib/AuthContext';
 import { getUserOrders } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries';
 import AccountPageHeading from '@/components/account/AccountPageHeading';
-import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
-import CancellationStatusBadge from '@/components/account/CancellationStatusBadge';
-import RequestCancellationModal from '@/components/account/RequestCancellationModal';
+import { canCustomerCancelOrder } from '@/lib/cancellationUtils';
+import CancelOrderModal from '@/components/account/CancelOrderModal';
 
 const PREVIEW_ORDERS: UserOrder[] = [
     {
@@ -381,13 +380,7 @@ export default function AccountOrdersPage() {
 
                                     {/* Right: Pending Cancel + See Details Action Button */}
                                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
-                                        {order.status === 'pending' && order.cancellation_request?.status === 'pending' ? (
-                                            <CancellationStatusBadge
-                                                cancellationRequest={order.cancellation_request}
-                                                onExpired={reloadOrders}
-                                                compact
-                                            />
-                                        ) : order.status === 'pending' && canCustomerRequestCancellation(order).allowed ? (
+                                        {order.status === 'pending' && canCustomerCancelOrder(order).allowed && (
                                             <button
                                                 type="button"
                                                 onClick={() => setCancelModalOrder(order)}
@@ -408,9 +401,9 @@ export default function AccountOrdersPage() {
                                                 }}
                                             >
                                                 <XCircle size={13} />
-                                                <span>Request Cancellation</span>
+                                                <span>Cancel</span>
                                             </button>
-                                        ) : null}
+                                        )}
 
                                         <Link
                                             href={`/account/orders/${order.id}`}
@@ -445,7 +438,7 @@ export default function AccountOrdersPage() {
                 )}
             </div>
 
-            <RequestCancellationModal
+            <CancelOrderModal
                 isOpen={Boolean(cancelModalOrder)}
                 onClose={() => setCancelModalOrder(null)}
                 order={cancelModalOrder}

@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthorizedAdminOrNull } from '@/lib/serverAuth';
 import connectToDatabase from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
-import { processExpiredCancellationRequestsInternal } from '@/lib/db/omsInternal';
 
 export async function GET(req: NextRequest) {
     const admin = await getAuthorizedAdminOrNull();
@@ -15,7 +14,6 @@ export async function GET(req: NextRequest) {
     const sinceDate = parsedSince && !isNaN(parsedSince.getTime()) ? parsedSince : new Date(Date.now() - 60000);
 
     await connectToDatabase();
-    await processExpiredCancellationRequestsInternal();
 
     const newOrders = await Order.find({
         isDeleted: { $ne: true },

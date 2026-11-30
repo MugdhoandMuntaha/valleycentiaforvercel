@@ -2,12 +2,11 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { XCircle, ArrowUpRight } from 'lucide-react';
+import { XCircle, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import type { UserOrder } from '@/lib/db/queries/types';
-import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
-import CancellationStatusBadge from '@/components/account/CancellationStatusBadge';
-import RequestCancellationModal from '@/components/account/RequestCancellationModal';
+import { canCustomerCancelOrder } from '@/lib/cancellationUtils';
+import CancelOrderModal from '@/components/account/CancelOrderModal';
 
 interface PendingProductCancelBannerProps {
     productId: string;
@@ -20,8 +19,8 @@ export default function PendingProductCancelBanner({
 }: PendingProductCancelBannerProps) {
     const { user } = useAuth();
     const [pendingOrders, setPendingOrders] = useState<UserOrder[]>([]);
-    const [slaMinutes, setSlaMinutes] = useState<number>(30);
     const [modalOrder, setModalOrder] = useState<UserOrder | null>(null);
+    const [cancelledNotice, setCancelledNotice] = useState<string | null>(null);
 
     const loadPendingOrders = useCallback(async () => {
         if (!user?.id || !productId) {
@@ -36,13 +35,9 @@ export default function PendingProductCancelBanner({
             if (!res.ok) return;
             const json = (await res.json()) as {
                 pendingOrders?: UserOrder[];
-                cancelWindowMinutes?: number;
             };
             if (Array.isArray(json.pendingOrders)) {
                 setPendingOrders(json.pendingOrders);
-            }
-            if (typeof json.cancelWindowMinutes === 'number') {
-                setSlaMinutes(json.cancelWindowMinutes);
             }
         } catch {
             // fail quietly so product shopping flow is never disrupted
@@ -70,7 +65,7 @@ export default function PendingProductCancelBanner({
         };
     }, [user?.id, pendingOrders.length, loadPendingOrders]);
 
-    if (!user?.id || pendingOrders.length === 0) {
+    if (!user?.id || (pendingOrders.length === 0 && !cancelledNotice)) {
         return null;
     }
 
@@ -89,8 +84,24 @@ export default function PendingProductCancelBanner({
                     gap: 10,
                 }}
             >
+                {cancelledNotice && (
+                    <div
+                        style={{
+                            fontSize: 12,
+                            fontWeight: 600,
+                            color: '#166534',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                        }}
+                    >
+                        <CheckCircle2 size={14} />
+                        <span>{cancelledNotice}</span>
+                    </div>
+                )}
+
                 {pendingOrders.map((ord) => {
-                    const elig = canCustomerRequestCancellation(ord);
+                    const elig = canCustomerCancelOrder(ord);
                     return (
                         <div
                             key={ord.id}
@@ -119,13 +130,7 @@ export default function PendingProductCancelBanner({
                                 </Link>
                             </div>
 
-                            {ord.cancellation_request?.status === 'pending' ? (
-                                <CancellationStatusBadge
-                                    cancellationRequest={ord.cancellation_request}
-                                    onExpired={loadPendingOrders}
-                                    compact
-                                />
-                            ) : elig.allowed ? (
+                            {elig.allowed && (
                                 <button
                                     type="button"
                                     onClick={() => setModalOrder(ord)}
@@ -145,24 +150,24 @@ export default function PendingProductCancelBanner({
                                     }}
                                 >
                                     <XCircle size={13} />
-                                    Request Cancellation
+                                    Cancel
                                 </button>
-                            ) : null}
+                            )}
                         </div>
                     );
                 })}
             </div>
 
-            <RequestCancellationModal
+            <CancelOrderModal
                 isOpen={Boolean(modalOrder)}
                 onClose={() => setModalOrder(null)}
                 order={modalOrder}
                 productContext={{ productId, productName }}
-                autoCancelMinutes={slaMinutes}
                 onSuccess={(updatedOrder) => {
                     setPendingOrders((prev) =>
-                        prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o))
+                        prev.filter((o) => o.id !== updatedOrder.id && o.status === 'pending')
                     );
+                    setCancelledNotice(`Order #${updatedOrder.order_number} has been cancelled.`);
                 }}
                 onExpiredOrLocked={() => void loadPendingOrders()}
             />

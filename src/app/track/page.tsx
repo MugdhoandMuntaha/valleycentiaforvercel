@@ -21,10 +21,10 @@ import { getOrderByOrderNumber } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries/types';
 import DeliveryTimeline from '@/components/account/DeliveryTimeline';
 import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
-import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
-import RequestCancellationModal, {
+import { canCustomerCancelOrder } from '@/lib/cancellationUtils';
+import CancelOrderModal, {
     type CancellationProductContext,
-} from '@/components/account/RequestCancellationModal';
+} from '@/components/account/CancelOrderModal';
 
 function formatStatusLabel(status: string): string {
     return (status || 'pending')
@@ -483,7 +483,7 @@ function TrackOrderContent() {
                         </h2>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                             {order.order_items.map((item) => {
-                                const canCancelItem = canCustomerRequestCancellation(order).allowed;
+                                const canCancelItem = canCustomerCancelOrder(order).allowed;
                                 return (
                                     <div
                                         key={item.id}
@@ -532,7 +532,7 @@ function TrackOrderContent() {
                                                     }}
                                                 >
                                                     <XCircle size={12} />
-                                                    Request Cancellation
+                                                    Cancel
                                                 </button>
                                             )}
                                             <div style={{ fontWeight: 700 }}>
@@ -545,7 +545,7 @@ function TrackOrderContent() {
                         </div>
                     </div>
 
-                    <RequestCancellationModal
+                    <CancelOrderModal
                         isOpen={cancelModalOpen}
                         onClose={() => {
                             setCancelModalOpen(false);

@@ -241,18 +241,6 @@ export interface OrderStatusHistoryItem {
     created_at: string;
 }
 
-export interface OrderCancellationRequest {
-    status: 'none' | 'pending' | 'approved' | 'rejected' | 'auto_cancelled';
-    reason: string | null;
-    product_id?: string | null;
-    product_name?: string | null;
-    requested_at: string | null;
-    deadline_at: string | null;
-    resolved_at?: string | null;
-    resolved_by?: string | null;
-    resolution_note?: string | null;
-}
-
 export interface UserOrder {
     id: string;
     order_number: string;
@@ -286,7 +274,6 @@ export interface UserOrder {
     delivered_at?: string | null;
     cancelled_at?: string | null;
     cancellation_reason?: string | null;
-    cancellation_request?: OrderCancellationRequest | null;
     status_history?: OrderStatusHistoryItem[];
     created_at: string;
     order_items: OrderItem[];

@@ -18,8 +18,7 @@ import {
     formatLifecycleStatusLabel,
     type DeliveryTimelineStep,
 } from './deliveryTimelineUtils';
-import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
-import CancellationStatusBadge from './CancellationStatusBadge';
+import { canCustomerCancelOrder } from '@/lib/cancellationUtils';
 
 interface DeliveryTimelineProps {
     order: UserOrder;
@@ -120,7 +119,7 @@ export default function DeliveryTimeline({
     const [showHistory, setShowHistory] = useState(false);
     const timeline = buildDeliveryTimeline(order);
     const isTheme = variant === 'theme';
-    const cancelEligibility = canCustomerRequestCancellation(order);
+    const cancelEligibility = canCustomerCancelOrder(order);
 
     const surfaceBg = isTheme ? 'var(--color-bg-secondary)' : '#ffffff';
     const surfaceBorder = isTheme ? '1px solid var(--color-border)' : '1px solid #f0f0f0';
@@ -221,7 +220,7 @@ export default function DeliveryTimeline({
                             }}
                         >
                             <XCircle size={12} />
-                            Request Cancellation
+                            Cancel
                         </button>
                     )}
 
@@ -254,13 +253,6 @@ export default function DeliveryTimeline({
                     )}
                 </div>
             </div>
-
-            {order.status === 'pending' && order.cancellation_request?.status === 'pending' && (
-                <CancellationStatusBadge
-                    cancellationRequest={order.cancellation_request}
-                    onExpired={onRefresh}
-                />
-            )}
 
             {/* Desktop Horizontal 7-Step Connected Stepper */}
             <div className="delivery-timeline-desktop" style={{ position: 'relative', marginBottom: 22 }}>

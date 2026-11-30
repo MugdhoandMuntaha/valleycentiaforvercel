@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getVerifiedUserId } from '@/lib/serverSession';
 import { validateCsrfOrigin } from '@/lib/csrf';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
-import { submitCustomerCancellationRequest } from '@/lib/services/cancellation.service';
+import { cancelPendingCustomerOrder } from '@/lib/services/cancellation.service';
 import { getUserOrderById } from '@/lib/db/queries/order.queries';
 
 export const dynamic = 'force-dynamic';
@@ -23,10 +23,10 @@ export async function POST(
 
         if (process.env.NODE_ENV !== 'test') {
             const clientIp = getClientIp(req);
-            const rateCheck = checkRateLimit(`cancel_req_${userId}_${clientIp}`, 15, 60_000);
+            const rateCheck = checkRateLimit(`cancel_order_${userId}_${clientIp}`, 15, 60_000);
             if (!rateCheck.success) {
                 return NextResponse.json(
-                    { error: 'Too many cancellation requests. Please wait a minute and try again.' },
+                    { error: 'Too many cancellation attempts. Please wait a minute and try again.' },
                     { status: 429 }
                 );
             }
@@ -39,7 +39,7 @@ export async function POST(
         } | null;
 
         const { id } = await context.params;
-        const result = await submitCustomerCancellationRequest({
+        const result = await cancelPendingCustomerOrder({
             orderId: id,
             sessionUserId: userId,
             reason: typeof body?.reason === 'string' ? body.reason : '',
@@ -55,13 +55,12 @@ export async function POST(
         return NextResponse.json(
             {
                 success: true,
-                autoCancelMinutes: result.autoCancelMinutes,
                 order: freshOrder,
             },
             { status: 200 }
         );
     } catch (err) {
-        console.error('[POST /api/orders/[id]/cancel-request] Error:', err);
-        return NextResponse.json({ error: 'Failed to submit cancellation request' }, { status: 500 });
+        console.error('[POST /api/orders/[id]/cancel] Error:', err);
+        return NextResponse.json({ error: 'Failed to cancel order' }, { status: 500 });
     }
 }
