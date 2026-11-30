@@ -1,16 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import {
     CheckCircle2,
     XCircle,
     Truck,
     RefreshCw,
-    Clock,
     ExternalLink,
     AlertCircle,
-    ChevronDown,
-    ChevronUp,
 } from 'lucide-react';
 import type { UserOrder } from '@/lib/db/queries/types';
 import {
@@ -116,7 +113,6 @@ export default function DeliveryTimeline({
     refreshing = false,
     variant = 'light',
 }: DeliveryTimelineProps) {
-    const [showHistory, setShowHistory] = useState(false);
     const timeline = buildDeliveryTimeline(order);
     const isTheme = variant === 'theme';
     const cancelEligibility = canCustomerCancelOrder(order);
@@ -135,8 +131,6 @@ export default function DeliveryTimeline({
     );
     const lastReachedIdx = reachedSteps.length > 0 ? reachedSteps[reachedSteps.length - 1].stepNumber - 1 : 0;
     const progressPercent = Math.min(100, Math.max(0, (lastReachedIdx / (timeline.steps.length - 1)) * 100));
-
-    const historyItems = Array.isArray(order.status_history) ? [...order.status_history].reverse() : [];
 
     return (
         <div
@@ -536,61 +530,6 @@ export default function DeliveryTimeline({
                     </div>
                 )}
             </div>
-
-            {/* Collapsible Detailed OMS Status Log */}
-            {historyItems.length > 0 && (
-                <div style={{ marginTop: 14 }}>
-                    <button
-                        type="button"
-                        onClick={() => setShowHistory((prev) => !prev)}
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            background: 'none',
-                            border: 'none',
-                            padding: 0,
-                            color: textMuted,
-                            fontSize: 12,
-                            fontWeight: 600,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <Clock size={13} />
-                        Order Activity Log ({historyItems.length})
-                        {showHistory ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    </button>
-
-                    {showHistory && (
-                        <div
-                            style={{
-                                marginTop: 10,
-                                paddingLeft: 12,
-                                borderLeft: `2px solid ${trackBg}`,
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 10,
-                            }}
-                        >
-                            {historyItems.map((entry, idx) => (
-                                <div key={`${entry.status}_${idx}`} style={{ fontSize: 12 }}>
-                                    <div style={{ fontWeight: 700, color: textPrimary }}>
-                                        {formatLifecycleStatusLabel(entry.status)}
-                                        {entry.created_at && (
-                                            <span style={{ fontWeight: 500, color: textMuted, marginLeft: 8, fontSize: 11 }}>
-                                                {formatShortTimestamp(entry.created_at)}
-                                            </span>
-                                        )}
-                                    </div>
-                                    {entry.note && (
-                                        <div style={{ color: textMuted, marginTop: 2 }}>{entry.note}</div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
-            )}
 
             <style>{`
                 @media (max-width: 720px) {

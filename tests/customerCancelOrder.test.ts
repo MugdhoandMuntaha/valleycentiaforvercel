@@ -55,10 +55,12 @@ test('Storefront exposes immediate Cancel button (not Request Cancellation) in p
 
     assert.ok(orderDetail.includes('CancelOrderModal'));
     assert.ok(orderDetail.includes('onRequestProductCancel'));
+    assert.ok(!orderDetail.includes('OrderRewardsBox'));
 
     assert.ok(timeline.includes('canCustomerCancelOrder'));
     assert.ok(timeline.includes('Cancel'));
     assert.ok(!timeline.includes('Request Cancellation'));
+    assert.ok(!timeline.includes('Order Activity Log'));
 
     assert.ok(invoice.includes('canCustomerCancelOrder'));
     assert.ok(invoice.includes('onRequestProductCancel'));

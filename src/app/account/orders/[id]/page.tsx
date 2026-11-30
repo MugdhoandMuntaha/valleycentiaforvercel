@@ -10,7 +10,6 @@ import { getUserOrderById } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries';
 import OrderInvoice from '@/components/account/OrderInvoice';
 import AccountPageHeading from '@/components/account/AccountPageHeading';
-import OrderRewardsBox from '@/components/account/OrderRewardsBox';
 import DeliveryTimeline from '@/components/account/DeliveryTimeline';
 import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
 import CancelOrderModal, {
@@ -241,14 +240,6 @@ export default function OrderTrackingDetailPage() {
                 refreshing={refreshing}
                 variant="light"
             />
-
-            {/* Rewards Box */}
-            <div className="no-print" style={{ marginBottom: 20 }}>
-                <OrderRewardsBox
-                    eligibleAmount={Math.max(0, (order.subtotal || 0) - (order.discount_amount || 0))}
-                    isDelivered={order.status === 'delivered'}
-                />
-            </div>
 
             {/* Official Order Invoice (Replaces the 3 old cards) */}
             <OrderInvoice
