@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { getOrderByOrderNumber } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries/types';
+import DeliveryTimeline from '@/components/account/DeliveryTimeline';
+import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
 
 function formatStatusLabel(status: string): string {
     return (status || 'pending')
@@ -33,8 +35,27 @@ function TrackOrderContent() {
     const [phone, setPhone] = useState('');
     const [order, setOrder] = useState<UserOrder | null>(null);
     const [loading, setLoading] = useState(Boolean(initialOrder));
+    const [refreshing, setRefreshing] = useState(false);
     const [needsPhoneVerification, setNeedsPhoneVerification] = useState(false);
     const [error, setError] = useState<string | null>(null);
+
+    const refreshOrderStatus = React.useCallback(async () => {
+        const cleanOrder = (order?.order_number || orderNumber).trim();
+        if (!cleanOrder) return;
+        setRefreshing(true);
+        try {
+            const res = await getOrderByOrderNumber(cleanOrder, {
+                phone: phone.trim() || null,
+            });
+            if (res) {
+                setOrder(res);
+            }
+        } catch {
+            // keep existing snapshot cleanly on transient errors
+        } finally {
+            setRefreshing(false);
+        }
+    }, [order?.order_number, orderNumber, phone]);
 
     const lookupOrder = async (ordNum: string, phoneNum: string, isAutoLoad = false) => {
         const cleanOrder = ordNum.trim();
@@ -77,6 +98,27 @@ function TrackOrderContent() {
             void lookupOrder(initialOrder, '', true);
         }
     }, [initialOrder]);
+
+    useEffect(() => {
+        if (!order || !isLiveTrackableStatus(order.status)) return;
+        const handleRefresh = () => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                void refreshOrderStatus();
+            }
+        };
+        window.addEventListener('focus', handleRefresh);
+        document.addEventListener('visibilitychange', handleRefresh);
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                void refreshOrderStatus();
+            }
+        }, 15000);
+        return () => {
+            window.removeEventListener('focus', handleRefresh);
+            document.removeEventListener('visibilitychange', handleRefresh);
+            window.clearInterval(timer);
+        };
+    }, [order?.order_number, order?.status, refreshOrderStatus]);
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -340,6 +382,14 @@ function TrackOrderContent() {
                             </div>
                         )}
                     </div>
+
+                    {/* Unified 7-Stage Delivery Timeline wired to OMS */}
+                    <DeliveryTimeline
+                        order={order}
+                        onRefresh={refreshOrderStatus}
+                        refreshing={refreshing}
+                        variant="theme"
+                    />
 
                     {/* Timeline & Shipping */}
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>

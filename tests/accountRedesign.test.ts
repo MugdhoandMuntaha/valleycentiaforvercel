@@ -128,12 +128,26 @@ describe('Customer Account Area Redesign — Sidebar, Routes, & Security', () =>
 
     it('verifies orders tracking page includes the full delivery timeline stepper', () => {
         const orderDetailContent = fs.readFileSync(orderDetailPath, 'utf8');
-        assert.ok(orderDetailContent.includes('Order Placed'));
-        assert.ok(orderDetailContent.includes('Confirmed'));
-        assert.ok(orderDetailContent.includes('Shipped'));
-        assert.ok(orderDetailContent.includes('Delivered'));
-        assert.ok(orderDetailContent.includes('courier') || orderDetailContent.includes('Courier'));
-        assert.ok(orderDetailContent.includes('trackingNumber') || orderDetailContent.includes('Tracking'));
+        const timelineContent = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/account/DeliveryTimeline.tsx'),
+            'utf8'
+        );
+        const timelineUtilsContent = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/account/deliveryTimelineUtils.ts'),
+            'utf8'
+        );
+        const combined = `${orderDetailContent}\n${timelineContent}\n${timelineUtilsContent}`;
+        assert.ok(orderDetailContent.includes('<DeliveryTimeline'));
+        assert.ok(combined.includes('Order Placed'));
+        assert.ok(combined.includes('Pending'));
+        assert.ok(combined.includes('Confirmed'));
+        assert.ok(combined.includes('Cancelled'));
+        assert.ok(combined.includes('Processing'));
+        assert.ok(combined.includes('Shipped'));
+        assert.ok(combined.includes('In Transit'));
+        assert.ok(combined.includes('Delivered'));
+        assert.ok(combined.includes('Courier'));
+        assert.ok(combined.includes('Tracking'));
     });
 
     it('verifies digital payments page displays real transaction records with status badges', () => {

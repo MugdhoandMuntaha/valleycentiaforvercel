@@ -238,6 +238,11 @@ export interface UserOrder {
     shipping_country?: string | null;
     tracking_number?: string | null;
     tracking_url?: string | null;
+    courier_provider?: string | null;
+    courier_consignment_id?: string | null;
+    courier_status?: string | null;
+    courier_raw_status?: string | null;
+    courier_last_synced_at?: string | null;
     estimated_delivery?: string | null;
     delivered_at?: string | null;
     cancelled_at?: string | null;

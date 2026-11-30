@@ -431,6 +431,69 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                 </div>
             </div>
 
+            {/* Delivery Lifecycle Pipeline Strip */}
+            {(() => {
+                const s = (order.status || 'pending').toLowerCase();
+                const isCancelled = s === 'cancelled' || s === 'failed';
+                const reachedOrder = ['pending', 'confirmed', 'processing', 'shipped', 'in_transit', 'delivered'];
+                const currentIdx = reachedOrder.indexOf(
+                    s === 'on_hold' || s === 'scheduled' || s === 'incomplete'
+                        ? 'pending'
+                        : s === 'courier_hold'
+                            ? 'in_transit'
+                            : s === 'partial_delivered'
+                                ? 'delivered'
+                                : s
+                );
+                const histSet = new Set((order.status_history || []).map((h) => (h.status || '').toLowerCase()));
+                const pipeline = [
+                    { key: 'placed', label: 'Order Placed', done: true, cancel: false },
+                    { key: 'pending', label: 'Pending', done: true, cancel: false },
+                    {
+                        key: 'decision',
+                        label: isCancelled ? 'Cancelled' : currentIdx >= 1 || histSet.has('confirmed') ? 'Confirmed' : 'Confirmed / Cancelled',
+                        done: !isCancelled && (currentIdx >= 1 || histSet.has('confirmed')),
+                        cancel: isCancelled,
+                    },
+                    { key: 'processing', label: 'Processing', done: !isCancelled && (currentIdx >= 2 || histSet.has('processing')), cancel: false },
+                    { key: 'shipped', label: 'Shipped', done: !isCancelled && (currentIdx >= 3 || histSet.has('shipped')), cancel: false },
+                    { key: 'in_transit', label: 'In Transit', done: !isCancelled && (currentIdx >= 4 || histSet.has('in_transit')), cancel: false },
+                    { key: 'delivered', label: 'Delivered', done: !isCancelled && (currentIdx >= 5 || histSet.has('delivered')), cancel: false },
+                ];
+                return (
+                    <div style={{ ...panelStyle, marginBottom: 24, padding: '16px 20px' }}>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, justifyContent: 'space-between' }}>
+                            {pipeline.map((stage, idx) => (
+                                <React.Fragment key={stage.key}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                        <span style={{
+                                            width: 22, height: 22, borderRadius: '50%',
+                                            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                            fontSize: 11, fontWeight: 800,
+                                            background: stage.cancel ? 'rgba(239,68,68,0.18)' : stage.done ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                                            color: stage.cancel ? '#ef4444' : stage.done ? '#0a0a0b' : 'var(--color-text-muted)',
+                                            border: stage.cancel ? '1px solid rgba(239,68,68,0.5)' : stage.done ? '1px solid var(--color-accent)' : '1px solid var(--color-border)',
+                                        }}>
+                                            {stage.cancel ? '×' : stage.done ? '✓' : idx + 1}
+                                        </span>
+                                        <span style={{
+                                            fontSize: 12,
+                                            fontWeight: stage.done || stage.cancel ? 700 : 500,
+                                            color: stage.cancel ? '#ef4444' : stage.done ? 'var(--color-text-primary)' : 'var(--color-text-muted)',
+                                        }}>
+                                            {stage.label}
+                                        </span>
+                                    </div>
+                                    {idx < pipeline.length - 1 && (
+                                        <span style={{ color: 'var(--color-border)', fontSize: 12 }}>→</span>
+                                    )}
+                                </React.Fragment>
+                            ))}
+                        </div>
+                    </div>
+                );
+            })()}
+
             {/* Layout Grid */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: 24, alignItems: 'start' }}>
                 
@@ -781,63 +844,46 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                     <div style={panelStyle}>
                         <h3 style={{ ...panelTitleStyle, display: 'flex', alignItems: 'center', gap: 6 }}><Edit3 size={15} /> Order Actions</h3>
 
-                        {order.status === 'pending' && (
-                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                                <button
-                                    type="button"
-                                    disabled={updatingStatus}
-                                    onClick={() => handleQuickStatusAction('confirmed')}
-                                    style={{
-                                        flex: 1,
-                                        minWidth: 110,
-                                        padding: '8px 10px',
-                                        borderRadius: 'var(--radius-md)',
-                                        border: '1px solid rgba(59, 130, 246, 0.4)',
-                                        background: 'rgba(59, 130, 246, 0.14)',
-                                        color: '#3b82f6',
-                                        fontSize: 12,
-                                        fontWeight: 700,
-                                        cursor: updatingStatus ? 'wait' : 'pointer',
-                                    }}
-                                >
-                                    Confirm Order
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={updatingStatus}
-                                    onClick={() => handleQuickStatusAction('on_hold')}
-                                    style={{
-                                        padding: '8px 10px',
-                                        borderRadius: 'var(--radius-md)',
-                                        border: '1px solid rgba(249, 115, 22, 0.4)',
-                                        background: 'rgba(249, 115, 22, 0.14)',
-                                        color: '#f97316',
-                                        fontSize: 12,
-                                        fontWeight: 700,
-                                        cursor: updatingStatus ? 'wait' : 'pointer',
-                                    }}
-                                >
-                                    Put On Hold
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={updatingStatus}
-                                    onClick={() => handleQuickStatusAction('cancelled')}
-                                    style={{
-                                        padding: '8px 10px',
-                                        borderRadius: 'var(--radius-md)',
-                                        border: '1px solid rgba(239, 68, 68, 0.4)',
-                                        background: 'rgba(239, 68, 68, 0.14)',
-                                        color: '#ef4444',
-                                        fontSize: 12,
-                                        fontWeight: 700,
-                                        cursor: updatingStatus ? 'wait' : 'pointer',
-                                    }}
-                                >
-                                    Cancel Order
-                                </button>
-                            </div>
-                        )}
+                        {/* Lifecycle Quick Actions driven by VALID_ORDER_TRANSITIONS */}
+                        {(() => {
+                            const allowed = VALID_ORDER_TRANSITIONS[order.status] || [];
+                            const quickDefs: Array<{ target: string; label: string; color: string; bg: string; border: string }> = [
+                                { target: 'confirmed', label: 'Confirm Order', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.14)', border: 'rgba(59, 130, 246, 0.4)' },
+                                { target: 'processing', label: 'Start Processing', color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.14)', border: 'rgba(20, 184, 166, 0.4)' },
+                                { target: 'shipped', label: 'Mark Shipped', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.14)', border: 'rgba(99, 102, 241, 0.4)' },
+                                { target: 'in_transit', label: 'Mark In Transit', color: '#818cf8', bg: 'rgba(129, 140, 248, 0.14)', border: 'rgba(129, 140, 248, 0.4)' },
+                                { target: 'delivered', label: 'Mark Delivered', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.14)', border: 'rgba(34, 197, 94, 0.4)' },
+                                { target: 'on_hold', label: 'Put On Hold', color: '#f97316', bg: 'rgba(249, 115, 22, 0.14)', border: 'rgba(249, 115, 22, 0.4)' },
+                                { target: 'cancelled', label: 'Cancel Order', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.4)' },
+                            ];
+                            const visibleQuick = quickDefs.filter((q) => allowed.includes(q.target));
+                            if (visibleQuick.length === 0) return null;
+                            return (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+                                    {visibleQuick.map((q) => (
+                                        <button
+                                            key={q.target}
+                                            type="button"
+                                            disabled={updatingStatus}
+                                            onClick={() => handleQuickStatusAction(q.target)}
+                                            style={{
+                                                flex: '1 1 110px',
+                                                padding: '8px 10px',
+                                                borderRadius: 'var(--radius-md)',
+                                                border: `1px solid ${q.border}`,
+                                                background: q.bg,
+                                                color: q.color,
+                                                fontSize: 12,
+                                                fontWeight: 700,
+                                                cursor: updatingStatus ? 'wait' : 'pointer',
+                                            }}
+                                        >
+                                            {q.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            );
+                        })()}
 
                         {/* Status Update Form */}
                         <form onSubmit={handleStatusUpdate} style={{ borderBottom: '1px solid var(--color-border)', paddingBottom: 20, marginBottom: 20 }}>

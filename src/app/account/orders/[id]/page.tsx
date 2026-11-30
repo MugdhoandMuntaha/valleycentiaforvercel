@@ -1,19 +1,18 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { motion } from 'framer-motion';
-import {
-    ArrowLeft, Package, Truck, CheckCircle2,
-    ExternalLink, Loader2,
-} from 'lucide-react';
+import { ArrowLeft, Package, Loader2 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { getUserOrderById } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries';
 import OrderInvoice from '@/components/account/OrderInvoice';
 import AccountPageHeading from '@/components/account/AccountPageHeading';
 import OrderRewardsBox from '@/components/account/OrderRewardsBox';
+import DeliveryTimeline from '@/components/account/DeliveryTimeline';
+import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
 
 const PREVIEW_ORDER: UserOrder = {
     id: 'mock_preview_order',
@@ -39,9 +38,23 @@ const PREVIEW_ORDER: UserOrder = {
     shipping_country: 'Bangladesh',
     tracking_number: 'VC-TRK-751350',
     tracking_url: 'https://steadfast.com.bd/tracking',
+    courier_provider: 'steadfast',
+    courier_status: 'booked',
     estimated_delivery: new Date(Date.now() + 86400000 * 3).toISOString(),
     delivered_at: null,
-    created_at: new Date().toISOString(),
+    status_history: [
+        {
+            status: 'pending',
+            note: 'COD order placed — awaiting staff confirmation',
+            created_at: new Date(Date.now() - 3600000).toISOString(),
+        },
+        {
+            status: 'confirmed',
+            note: 'Confirmed by OMS staff',
+            created_at: new Date(Date.now() - 1800000).toISOString(),
+        },
+    ],
+    created_at: new Date(Date.now() - 3600000).toISOString(),
     order_items: [
         {
             id: 'mock_item_1',
@@ -64,15 +77,50 @@ export default function OrderTrackingDetailPage() {
 
     const [order, setOrder] = useState<UserOrder | null>(null);
     const [loading, setLoading] = useState(true);
+    const [refreshing, setRefreshing] = useState(false);
+
+    const isDevPreview =
+        process.env.NODE_ENV === 'development' &&
+        (orderId?.startsWith('mock_preview') || orderId === 'preview' || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1'));
+
+    const fetchLatestOrder = useCallback(async (showSpinner = false) => {
+        if (isDevPreview && (!user?.id || orderId?.startsWith('mock_preview') || orderId === 'preview')) {
+            setOrder(PREVIEW_ORDER);
+            setLoading(false);
+            return;
+        }
+        if (!user?.id || !orderId) {
+            setLoading(false);
+            return;
+        }
+        if (showSpinner) setRefreshing(true);
+        try {
+            const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, {
+                cache: 'no-store',
+            });
+            if (res.ok) {
+                const json = (await res.json()) as { order?: UserOrder };
+                if (json?.order) {
+                    setOrder(json.order);
+                    return;
+                }
+            }
+            const fallback = await getUserOrderById(orderId, user.id);
+            setOrder(fallback);
+        } catch {
+            if (!order) {
+                setOrder(null);
+            }
+        } finally {
+            setLoading(false);
+            if (showSpinner) setRefreshing(false);
+        }
+    }, [isDevPreview, user?.id, orderId, order]);
 
     useEffect(() => {
         let active = true;
 
-        const loadOrder = async () => {
-            const isDevPreview =
-                process.env.NODE_ENV === 'development' &&
-                (orderId?.startsWith('mock_preview') || orderId === 'preview' || (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preview') === '1'));
-
+        const initLoad = async () => {
             if (isDevPreview && (!user?.id || orderId?.startsWith('mock_preview') || orderId === 'preview')) {
                 if (active) {
                     setOrder(PREVIEW_ORDER);
@@ -80,12 +128,10 @@ export default function OrderTrackingDetailPage() {
                 }
                 return;
             }
-
             if (!user?.id || !orderId) {
                 if (active) setLoading(false);
                 return;
             }
-
             try {
                 const data = await getUserOrderById(orderId, user.id);
                 if (active) setOrder(data);
@@ -96,12 +142,38 @@ export default function OrderTrackingDetailPage() {
             }
         };
 
-        void loadOrder();
+        void initLoad();
 
         return () => {
             active = false;
         };
-    }, [user?.id, orderId]);
+    }, [isDevPreview, user?.id, orderId]);
+
+    // Auto-sync live status updates from OMS when order is in-flight
+    useEffect(() => {
+        if (isDevPreview || !user?.id || !orderId || !order) return;
+        if (!isLiveTrackableStatus(order.status)) return;
+
+        const onFocusOrVisible = () => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                void fetchLatestOrder(false);
+            }
+        };
+
+        window.addEventListener('focus', onFocusOrVisible);
+        document.addEventListener('visibilitychange', onFocusOrVisible);
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') {
+                void fetchLatestOrder(false);
+            }
+        }, 15000);
+
+        return () => {
+            window.removeEventListener('focus', onFocusOrVisible);
+            document.removeEventListener('visibilitychange', onFocusOrVisible);
+            window.clearInterval(timer);
+        };
+    }, [isDevPreview, user?.id, orderId, order?.status, fetchLatestOrder]);
 
     if (loading) {
         return (
@@ -133,15 +205,6 @@ export default function OrderTrackingDetailPage() {
         );
     }
 
-    // Tracking step calculation
-    const isTerminalIssue = ['cancelled', 'failed', 'returned', 'returning'].includes(order.status);
-    const steps = [
-        { key: 'placed', label: 'Order Placed', done: true },
-        { key: 'confirmed', label: 'Confirmed', done: ['confirmed', 'processing', 'shipped', 'in_transit', 'delivered'].includes(order.status) },
-        { key: 'shipped', label: 'Shipped', done: ['shipped', 'in_transit', 'delivered'].includes(order.status) },
-        { key: 'delivered', label: 'Delivered', done: order.status === 'delivered' },
-    ];
-
     return (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
             {/* Top Navigation & Status Header */}
@@ -163,86 +226,12 @@ export default function OrderTrackingDetailPage() {
             <AccountPageHeading title={`Order #${order.order_number}`} />
 
             {/* Delivery Timeline Stepper (Kept intact above invoice) */}
-            <div
-                className="no-print"
-                style={{
-                    background: '#fff', borderRadius: 16, padding: '24px 28px',
-                    border: '1px solid #f0f0f0', marginBottom: 24,
-                    boxShadow: '0 2px 10px rgba(0,0,0,0.03)',
-                }}
-            >
-                <h2 style={{ fontFamily: "'Outfit', sans-serif", fontSize: 17, fontWeight: 700, color: '#1a1a1a', marginBottom: 20 }}>
-                    Delivery Timeline
-                </h2>
-
-                {isTerminalIssue ? (
-                    <div style={{
-                        padding: '14px 18px', borderRadius: 12, marginBottom: 20,
-                        background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)',
-                        color: '#b91c1c', fontSize: 13, fontWeight: 700, textTransform: 'capitalize',
-                    }}>
-                        Order Status: {order.status.replace(/_/g, ' ')}
-                        {order.cancellation_reason ? ` — ${order.cancellation_reason}` : ''}
-                    </div>
-                ) : (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative', marginBottom: 20 }}>
-                        {steps.map((st, i) => (
-                            <div key={st.key} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', zIndex: 2, flex: 1 }}>
-                                <div style={{
-                                    width: 34, height: 34, borderRadius: '50%',
-                                    background: st.done ? '#1a1a1a' : '#f0f0f0',
-                                    color: st.done ? '#f5c518' : '#999',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                                    fontWeight: 800, fontSize: 13, marginBottom: 8,
-                                    border: st.done ? '2px solid #1a1a1a' : '2px solid #e0e0e0',
-                                }}>
-                                    {st.done ? <CheckCircle2 size={18} /> : i + 1}
-                                </div>
-                                <span style={{ fontSize: 12, fontWeight: st.done ? 700 : 500, color: st.done ? '#1a1a1a' : '#888', textAlign: 'center' }}>
-                                    {st.label}
-                                </span>
-                            </div>
-                        ))}
-                    </div>
-                )}
-
-                {/* Courier Tracking Details Banner */}
-                <div style={{
-                    display: 'flex', flexWrap: 'wrap', gap: 16, padding: '14px 18px',
-                    background: '#fafafa', borderRadius: 12, border: '1px solid #ededed',
-                }}>
-                    <div style={{ flex: '1 1 200px' }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 0.5 }}>Tracking Number</div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: '#1a1a1a', marginTop: 2 }}>
-                            {order.tracking_number ? <span className="selectable">{order.tracking_number}</span> : 'Assigned upon dispatch'}
-                        </div>
-                    </div>
-                    {order.tracking_url && (
-                        <div style={{ display: 'flex', alignItems: 'center' }}>
-                            <a
-                                href={order.tracking_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                style={{
-                                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                                    fontSize: 13, fontWeight: 700, color: '#0891b2',
-                                    textDecoration: 'none',
-                                }}
-                            >
-                                <Truck size={14} /> Open Courier Tracker <ExternalLink size={12} />
-                            </a>
-                        </div>
-                    )}
-                    {order.estimated_delivery && (
-                        <div style={{ flex: '1 1 200px' }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#888', textTransform: 'uppercase', letterSpacing: 0.5 }}>Estimated Delivery</div>
-                            <div style={{ fontSize: 14, fontWeight: 600, color: '#1a1a1a', marginTop: 2 }}>
-                                {new Date(order.estimated_delivery).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                            </div>
-                        </div>
-                    )}
-                </div>
-            </div>
+            <DeliveryTimeline
+                order={order}
+                onRefresh={() => fetchLatestOrder(true)}
+                refreshing={refreshing}
+                variant="light"
+            />
 
             {/* Rewards Box */}
             <div className="no-print" style={{ marginBottom: 20 }}>

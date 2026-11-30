@@ -12,6 +12,7 @@ const TAG_TO_PATHS: Record<string, string[]> = {
   sections: ['/'],
   'visible-changes': ['/'],
   products: ['/', '/shop'],
+  orders: ['/account/orders', '/track'],
   about: ['/about', '/about-us'],
   'site-settings': ['/', '/cart', '/checkout', '/terms', '/privacy', '/returns', '/shipping'],
 };

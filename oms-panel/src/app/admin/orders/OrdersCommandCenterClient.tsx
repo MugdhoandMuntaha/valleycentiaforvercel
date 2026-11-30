@@ -3033,6 +3033,7 @@ export default function OrdersCommandCenterClient({
                                     <option value="confirmed">Confirmed</option>
                                     <option value="processing">Processing</option>
                                     <option value="shipped">Shipped</option>
+                                    <option value="in_transit">In Transit</option>
                                     <option value="delivered">Delivered</option>
                                     <option value="on_hold">On Hold</option>
                                     <option value="scheduled">Scheduled</option>

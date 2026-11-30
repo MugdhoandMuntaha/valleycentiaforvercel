@@ -43,15 +43,28 @@ describe('Order Detail Invoice Replacement & Verification', () => {
 
     it('verifies Delivery Timeline and Tracking Stepper sit above the invoice and remain intact', () => {
         const orderDetailContent = fs.readFileSync(orderDetailPath, 'utf8');
+        const timelineContent = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/account/DeliveryTimeline.tsx'),
+            'utf8'
+        );
+        const timelineUtilsContent = fs.readFileSync(
+            path.join(process.cwd(), 'src/components/account/deliveryTimelineUtils.ts'),
+            'utf8'
+        );
+        const combined = `${orderDetailContent}\n${timelineContent}\n${timelineUtilsContent}`;
 
-        assert.ok(orderDetailContent.includes('Delivery Timeline'));
-        assert.ok(orderDetailContent.includes('Order Placed'));
-        assert.ok(orderDetailContent.includes('Confirmed'));
-        assert.ok(orderDetailContent.includes('Shipped'));
-        assert.ok(orderDetailContent.includes('Delivered'));
-        assert.ok(orderDetailContent.includes('Tracking Number'));
-        assert.ok(orderDetailContent.includes('Open Courier Tracker'));
-        assert.ok(orderDetailContent.includes('no-print'));
+        assert.ok(orderDetailContent.includes('<DeliveryTimeline'));
+        assert.ok(combined.includes('Delivery Timeline'));
+        assert.ok(combined.includes('Order Placed'));
+        assert.ok(combined.includes('Pending'));
+        assert.ok(combined.includes('Confirmed / Cancelled'));
+        assert.ok(combined.includes('Processing'));
+        assert.ok(combined.includes('Shipped'));
+        assert.ok(combined.includes('In Transit'));
+        assert.ok(combined.includes('Delivered'));
+        assert.ok(combined.includes('Tracking Number'));
+        assert.ok(combined.includes('Open Courier Tracker'));
+        assert.ok(combined.includes('no-print'));
     });
 
     it('formats currency with ৳ symbol and thousands separators', () => {

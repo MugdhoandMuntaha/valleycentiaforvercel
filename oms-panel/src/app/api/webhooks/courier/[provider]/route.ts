@@ -7,6 +7,7 @@ import { CourierProvider } from '@/lib/couriers/types';
 import { updateOrderStatusInternal } from '@/lib/db/omsInternal';
 import { VALID_ORDER_TRANSITIONS } from '@/lib/constants/orderTransitions';
 import { normalizeCourierStatus } from '@/lib/couriers/normalizers';
+import { notifyStorefront } from '@/lib/sync';
 
 export async function POST(
     req: NextRequest,
@@ -157,9 +158,11 @@ export async function POST(
             console.warn(`[Courier Webhook] Invalid transition from ${currentOrderStatus} to ${targetOrderStatus}. Flagging needsReview.`);
             order.courier.needsReview = true;
             await order.save();
+            await notifyStorefront(['orders']);
         }
     } else {
         await order.save();
+        await notifyStorefront(['orders']);
     }
 
     // 7. Record deduplication event after processing succeeds so transient DB errors can be retried

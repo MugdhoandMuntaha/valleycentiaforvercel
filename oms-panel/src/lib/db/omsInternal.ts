@@ -486,6 +486,9 @@ export async function syncCourierStatusInternal(orderIds: string[]): Promise<Int
                 }
             } else {
                 await order.save();
+                if (prevCourierStatus !== statusRes.normalizedStatus) {
+                    await notifyStorefront(['orders']);
+                }
             }
 
             results.push({
