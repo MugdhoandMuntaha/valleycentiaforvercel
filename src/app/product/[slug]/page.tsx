@@ -65,6 +65,7 @@ import ProductBadge from '@/components/common/ProductBadge';
 import ClampedText from '@/components/common/ClampedText';
 import ExpandableText from '@/components/common/ExpandableText';
 import StickyActionBar from '@/components/product/StickyActionBar';
+import PendingProductCancelBanner from '@/components/product/PendingProductCancelBanner';
 import ShareButton from '@/components/common/ShareButton';
 import ReviewImageGalleryModal from '@/components/product/ReviewImageGalleryModal';
 import { useOverlayHistory } from '@/hooks/useOverlayHistory';
@@ -1538,6 +1539,9 @@ function ProductInfo({
                     </button>
                 )}
             </div>
+
+            {/* Pending Order Cancellation Shortcut (Strictly while order is pending) */}
+            <PendingProductCancelBanner productId={product.id} productName={product.title} />
 
             {/* Mobile Sticky Action Bar */}
             <StickyActionBar

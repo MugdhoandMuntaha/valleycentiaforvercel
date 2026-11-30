@@ -22,7 +22,9 @@ import {
     scheduleOrderFollowUp, completeOrderFollowUp, cancelOrderFollowUp,
     bulkScheduleFollowUp, FollowUpSummary,
     getMultiCourierReportAction, quickBlockOrderEntityAction,
-    oneClickPathaoBookAction, updateOrderStatus
+    oneClickPathaoBookAction, updateOrderStatus,
+    approveCancellationRequestAction, getCancellationSlaConfigAction,
+    updateCancellationSlaConfigAction
 } from '@/lib/db/omsQueries';
 import { VALID_ORDER_TRANSITIONS } from '@/lib/constants/orderTransitions';
 import { MultiCourierReport } from '@/lib/fraud/multiCourier';
@@ -49,6 +51,7 @@ interface StatusTabDef {
 const STATUS_TABS: StatusTabDef[] = [
     { key: 'all', label: 'All Order', icon: Package, color: 'var(--color-accent)' },
     { key: 'pending', label: 'Pending', icon: Clock, color: '#f59e0b' },
+    { key: 'cancellation_requests', label: 'Cancel Requests', icon: ShieldAlert, color: '#ef4444' },
     { key: 'incomplete', label: 'Incomplete', icon: AlertCircle, color: '#10b981' },
     { key: 'on_hold', label: 'On Hold', icon: Clock, color: '#f97316' },
     { key: 'scheduled', label: 'Scheduled', icon: Calendar, color: '#06b6d4' },
@@ -1052,6 +1055,12 @@ export default function OrdersCommandCenterClient({
                         <UserCheck size={14} /> My Orders
                     </button>
 
+                    {/* Cancellation Auto-Cancel Time Limit Control */}
+                    <CancellationSlaControl
+                        onSaved={(mins) => showToast('ok', `Auto-cancel SLA time limit updated to ${mins} minutes`)}
+                        onError={(err) => showToast('err', err)}
+                    />
+
                     {/* Staff Workload Strip Toggle */}
                     <button
                         type="button"
@@ -2001,6 +2010,64 @@ export default function OrdersCommandCenterClient({
                                                         </button>
                                                     )}
                                                 </div>
+
+                                                {order.cancellation_request?.status === 'pending' && order.status === 'pending' && (
+                                                    <div
+                                                        style={{
+                                                            marginTop: 2,
+                                                            padding: '5px 7px',
+                                                            borderRadius: 6,
+                                                            background: 'rgba(239, 68, 68, 0.14)',
+                                                            border: '1px solid rgba(239, 68, 68, 0.35)',
+                                                            color: '#ef4444',
+                                                            fontSize: 10,
+                                                            fontWeight: 700,
+                                                            display: 'flex',
+                                                            flexDirection: 'column',
+                                                            gap: 3,
+                                                        }}
+                                                        title={order.cancellation_request.reason || undefined}
+                                                    >
+                                                        <span>
+                                                            Cancel Req ·{' '}
+                                                            {order.cancellation_request.deadline_at
+                                                                ? `${Math.max(0, Math.ceil((new Date(order.cancellation_request.deadline_at).getTime() - Date.now()) / 60000))}m left`
+                                                                : 'SLA active'}
+                                                        </span>
+                                                        {order.cancellation_request.reason && (
+                                                            <span style={{ fontWeight: 500, color: '#fca5a5', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 165 }}>
+                                                                {order.cancellation_request.reason}
+                                                            </span>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            disabled={updatingRowId === order.id}
+                                                            onClick={async () => {
+                                                                setUpdatingRowId(order.id);
+                                                                const res = await approveCancellationRequestAction(order.id);
+                                                                setUpdatingRowId(null);
+                                                                if (res.error) showToast('err', res.error);
+                                                                else {
+                                                                    showToast('ok', `Order #${order.order_number} cancelled.`);
+                                                                    router.refresh();
+                                                                }
+                                                            }}
+                                                            style={{
+                                                                alignSelf: 'flex-start',
+                                                                padding: '2px 6px',
+                                                                borderRadius: 4,
+                                                                border: 'none',
+                                                                background: '#dc2626',
+                                                                color: '#fff',
+                                                                fontSize: 10,
+                                                                fontWeight: 700,
+                                                                cursor: 'pointer',
+                                                            }}
+                                                        >
+                                                            Cancel Now
+                                                        </button>
+                                                    </div>
+                                                )}
 
                                                 <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
                                                     {order.assigned_to?.name ? (
@@ -3680,3 +3747,102 @@ const dialogLabelStyle: React.CSSProperties = {
     textTransform: 'uppercase',
     letterSpacing: '0.5px',
 };
+
+function CancellationSlaControl({
+    onSaved,
+    onError,
+}: {
+    onSaved: (minutes: number) => void;
+    onError: (err: string) => void;
+}) {
+    const [minutes, setMinutes] = useState<string>('30');
+    const [saving, setSaving] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        getCancellationSlaConfigAction()
+            .then((cfg) => {
+                if (active && cfg?.autoCancelMinutes) {
+                    setMinutes(String(cfg.autoCancelMinutes));
+                }
+            })
+            .catch(() => {});
+        return () => {
+            active = false;
+        };
+    }, []);
+
+    const handleSave = async () => {
+        setSaving(true);
+        try {
+            const res = await updateCancellationSlaConfigAction(Number(minutes));
+            if (res.success) {
+                setMinutes(String(res.autoCancelMinutes));
+                onSaved(res.autoCancelMinutes);
+            } else {
+                onError(res.error || 'Failed to save SLA limit');
+            }
+        } catch {
+            onError('Failed to save SLA limit');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    return (
+        <div
+            title="Time limit for OMS admin to cancel a pending cancellation request before automatic cancellation"
+            style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                padding: '5px 10px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--color-border)',
+                background: 'var(--color-bg-secondary)',
+                fontSize: 12,
+                color: 'var(--color-text-secondary)',
+            }}
+        >
+            <Clock size={13} color="#ef4444" />
+            <span style={{ fontWeight: 600 }}>Cancel SLA:</span>
+            <input
+                type="number"
+                min={1}
+                max={1440}
+                value={minutes}
+                onChange={(e) => setMinutes(e.target.value)}
+                aria-label="OMS auto-cancel SLA minutes"
+                style={{
+                    width: 50,
+                    padding: '2px 5px',
+                    borderRadius: 4,
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-bg-tertiary)',
+                    color: 'var(--color-text-primary)',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    textAlign: 'center',
+                }}
+            />
+            <span style={{ fontSize: 11 }}>min</span>
+            <button
+                type="button"
+                disabled={saving}
+                onClick={handleSave}
+                style={{
+                    padding: '2px 8px',
+                    borderRadius: 5,
+                    border: '1px solid var(--color-border)',
+                    background: 'var(--color-bg-elevated)',
+                    color: 'var(--color-accent)',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: saving ? 'wait' : 'pointer',
+                }}
+            >
+                {saving ? '...' : 'Set'}
+            </button>
+        </div>
+    );
+}

@@ -15,11 +15,16 @@ import {
     MapPin,
     Phone,
     ArrowLeft,
+    XCircle,
 } from 'lucide-react';
 import { getOrderByOrderNumber } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries/types';
 import DeliveryTimeline from '@/components/account/DeliveryTimeline';
 import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
+import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
+import RequestCancellationModal, {
+    type CancellationProductContext,
+} from '@/components/account/RequestCancellationModal';
 
 function formatStatusLabel(status: string): string {
     return (status || 'pending')
@@ -38,6 +43,8 @@ function TrackOrderContent() {
     const [refreshing, setRefreshing] = useState(false);
     const [needsPhoneVerification, setNeedsPhoneVerification] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [cancelModalOpen, setCancelModalOpen] = useState(false);
+    const [cancelProductContext, setCancelProductContext] = useState<CancellationProductContext | null>(null);
 
     const refreshOrderStatus = React.useCallback(async () => {
         const cleanOrder = (order?.order_number || orderNumber).trim();
@@ -387,6 +394,10 @@ function TrackOrderContent() {
                     <DeliveryTimeline
                         order={order}
                         onRefresh={refreshOrderStatus}
+                        onRequestCancel={() => {
+                            setCancelProductContext(null);
+                            setCancelModalOpen(true);
+                        }}
                         refreshing={refreshing}
                         variant="theme"
                     />
@@ -471,32 +482,82 @@ function TrackOrderContent() {
                             <Package size={16} /> Items ({order.order_items.length})
                         </h2>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                            {order.order_items.map((item) => (
-                                <div
-                                    key={item.id}
-                                    style={{
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center',
-                                        gap: 12,
-                                        fontSize: 13,
-                                        paddingBottom: 10,
-                                        borderBottom: '1px solid var(--color-border)',
-                                    }}
-                                >
-                                    <div>
-                                        <div style={{ fontWeight: 600 }}>{item.product_name}</div>
-                                        <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                                            {item.size ? `Size: ${item.size} · ` : ''}Qty: {item.quantity} × ৳{Math.round(item.unit_price).toLocaleString()}
+                            {order.order_items.map((item) => {
+                                const canCancelItem = canCustomerRequestCancellation(order).allowed;
+                                return (
+                                    <div
+                                        key={item.id}
+                                        style={{
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            flexWrap: 'wrap',
+                                            gap: 12,
+                                            fontSize: 13,
+                                            paddingBottom: 10,
+                                            borderBottom: '1px solid var(--color-border)',
+                                        }}
+                                    >
+                                        <div>
+                                            <div style={{ fontWeight: 600 }}>{item.product_name}</div>
+                                            <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
+                                                {item.size ? `Size: ${item.size} · ` : ''}Qty: {item.quantity} × ৳{Math.round(item.unit_price).toLocaleString()}
+                                            </div>
+                                        </div>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                            {canCancelItem && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setCancelProductContext({
+                                                            productId: item.product_id,
+                                                            productName: item.size
+                                                                ? `${item.product_name} (${item.size})`
+                                                                : item.product_name,
+                                                        });
+                                                        setCancelModalOpen(true);
+                                                    }}
+                                                    style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: 5,
+                                                        padding: '5px 10px',
+                                                        borderRadius: 8,
+                                                        border: '1px solid rgba(220, 38, 38, 0.35)',
+                                                        background: 'rgba(220, 38, 38, 0.08)',
+                                                        color: '#ef4444',
+                                                        fontSize: 11,
+                                                        fontWeight: 700,
+                                                        cursor: 'pointer',
+                                                    }}
+                                                >
+                                                    <XCircle size={12} />
+                                                    Request Cancellation
+                                                </button>
+                                            )}
+                                            <div style={{ fontWeight: 700 }}>
+                                                ৳{Math.round(item.total_price).toLocaleString()}
+                                            </div>
                                         </div>
                                     </div>
-                                    <div style={{ fontWeight: 700 }}>
-                                        ৳{Math.round(item.total_price).toLocaleString()}
-                                    </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
+
+                    <RequestCancellationModal
+                        isOpen={cancelModalOpen}
+                        onClose={() => {
+                            setCancelModalOpen(false);
+                            setCancelProductContext(null);
+                        }}
+                        order={order}
+                        productContext={cancelProductContext}
+                        useTrackEndpoint={true}
+                        guestPhone={phone}
+                        onSuccess={(updated) => setOrder(updated)}
+                        onExpiredOrLocked={() => void refreshOrderStatus()}
+                    />
                 </div>
             )}
 

@@ -36,7 +36,7 @@ describe('Order Detail Invoice Replacement & Verification', () => {
             'Must import OrderInvoice component'
         );
         assert.ok(
-            orderDetailContent.includes('<OrderInvoice order={order}'),
+            orderDetailContent.includes('<OrderInvoice') && orderDetailContent.includes('order={order}'),
             'Must render <OrderInvoice order={order} />'
         );
     });

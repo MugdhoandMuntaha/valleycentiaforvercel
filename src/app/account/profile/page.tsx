@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import AccountPageHeading from '@/components/account/AccountPageHeading';
+import PendingOrdersCancellationCard from '@/components/account/PendingOrdersCancellationCard';
 
 const genderOptions = ['Male', 'Female', 'Other', 'Prefer not to say'];
 
@@ -243,7 +244,10 @@ export default function AccountProfilePage() {
                 </div>
             </div>
 
-            {/* 2. Security & Password Card */}
+            {/* 2. Pending Orders & Cancellation Requests */}
+            <PendingOrdersCancellationCard />
+
+            {/* 3. Security & Password Card */}
             <div style={{
                 background: '#fff', borderRadius: 16, padding: '24px 28px',
                 border: '1px solid #f0f0f0', marginBottom: 20,

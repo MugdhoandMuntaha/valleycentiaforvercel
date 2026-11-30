@@ -13,6 +13,9 @@ import AccountPageHeading from '@/components/account/AccountPageHeading';
 import OrderRewardsBox from '@/components/account/OrderRewardsBox';
 import DeliveryTimeline from '@/components/account/DeliveryTimeline';
 import { isLiveTrackableStatus } from '@/components/account/deliveryTimelineUtils';
+import RequestCancellationModal, {
+    type CancellationProductContext,
+} from '@/components/account/RequestCancellationModal';
 
 const PREVIEW_ORDER: UserOrder = {
     id: 'mock_preview_order',
@@ -78,6 +81,8 @@ export default function OrderTrackingDetailPage() {
     const [order, setOrder] = useState<UserOrder | null>(null);
     const [loading, setLoading] = useState(true);
     const [refreshing, setRefreshing] = useState(false);
+    const [cancelModalOpen, setCancelModalOpen] = useState(false);
+    const [cancelProductContext, setCancelProductContext] = useState<CancellationProductContext | null>(null);
 
     const isDevPreview =
         process.env.NODE_ENV === 'development' &&
@@ -229,6 +234,10 @@ export default function OrderTrackingDetailPage() {
             <DeliveryTimeline
                 order={order}
                 onRefresh={() => fetchLatestOrder(true)}
+                onRequestCancel={() => {
+                    setCancelProductContext(null);
+                    setCancelModalOpen(true);
+                }}
                 refreshing={refreshing}
                 variant="light"
             />
@@ -242,7 +251,26 @@ export default function OrderTrackingDetailPage() {
             </div>
 
             {/* Official Order Invoice (Replaces the 3 old cards) */}
-            <OrderInvoice order={order} showPrintButton={true} />
+            <OrderInvoice
+                order={order}
+                showPrintButton={true}
+                onRequestProductCancel={(item) => {
+                    setCancelProductContext(item);
+                    setCancelModalOpen(true);
+                }}
+            />
+
+            <RequestCancellationModal
+                isOpen={cancelModalOpen}
+                onClose={() => {
+                    setCancelModalOpen(false);
+                    setCancelProductContext(null);
+                }}
+                order={order}
+                productContext={cancelProductContext}
+                onSuccess={(updated) => setOrder(updated)}
+                onExpiredOrLocked={() => void fetchLatestOrder(false)}
+            />
         </motion.div>
     );
 }

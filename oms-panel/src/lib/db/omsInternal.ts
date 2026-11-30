@@ -239,7 +239,25 @@ export async function updateOrderStatusInternal(
         }
         if (targetStatus === 'cancelled') {
             setPayload.cancelledAt = new Date();
-            if (note) setPayload.cancellationReason = note;
+            const fallbackReason = note || ord.cancellationRequest?.reason || null;
+            if (fallbackReason) setPayload.cancellationReason = fallbackReason;
+            if (ord.cancellationRequest?.status === 'pending' && !isSystemActor) {
+                setPayload['cancellationRequest.status'] = 'approved';
+                setPayload['cancellationRequest.resolvedAt'] = new Date();
+                setPayload['cancellationRequest.resolvedBy'] = actor.name || 'Admin';
+                setPayload['cancellationRequest.resolutionNote'] =
+                    note || ord.cancellationRequest.reason || 'Approved by OMS admin';
+            }
+        } else if (
+            currentStatus === 'pending' &&
+            targetStatus !== 'pending' &&
+            ord.cancellationRequest?.status === 'pending'
+        ) {
+            setPayload['cancellationRequest.status'] = 'rejected';
+            setPayload['cancellationRequest.resolvedAt'] = new Date();
+            setPayload['cancellationRequest.resolvedBy'] = actor.name || 'Admin';
+            setPayload['cancellationRequest.resolutionNote'] =
+                note || `Order moved to ${targetStatus} by OMS admin before cancellation deadline`;
         }
 
         const updateDoc: Record<string, unknown> = {
@@ -621,4 +639,80 @@ export async function autoAssignOrdersInternal(
 
     revalidatePath('/admin/orders');
     return { success: true, count: assignedCount };
+}
+
+/**
+ * Automatically cancels any pending orders whose customer cancellation request SLA deadline has elapsed.
+ * Guarded atomically per order so concurrent cron/poll/read callers never double-cancel or double-restore stock.
+ */
+export async function processExpiredCancellationRequestsInternal(
+    extraFilter: Record<string, unknown> = {}
+): Promise<{ processedCount: number; cancelledOrderNumbers: string[] }> {
+    await connectToDatabase();
+    const now = new Date();
+
+    const expired = await Order.find({
+        ...extraFilter,
+        isDeleted: { $ne: true },
+        status: 'pending',
+        'cancellationRequest.status': 'pending',
+        'cancellationRequest.deadlineAt': { $lte: now },
+    })
+        .select('_id orderNumber cancellationRequest')
+        .limit(100)
+        .lean();
+
+    if (expired.length === 0) {
+        return { processedCount: 0, cancelledOrderNumbers: [] };
+    }
+
+    const cancelledOrderNumbers: string[] = [];
+
+    for (const item of expired) {
+        const claimed = await Order.findOneAndUpdate(
+            {
+                _id: item._id,
+                isDeleted: { $ne: true },
+                status: 'pending',
+                'cancellationRequest.status': 'pending',
+                'cancellationRequest.deadlineAt': { $lte: now },
+            },
+            {
+                $set: {
+                    'cancellationRequest.status': 'auto_cancelled',
+                    'cancellationRequest.resolvedAt': now,
+                    'cancellationRequest.resolvedBy': 'system:auto-cancel-sla',
+                    'cancellationRequest.resolutionNote':
+                        'Automatically cancelled because OMS admin SLA time limit elapsed',
+                },
+            },
+            { new: false }
+        );
+
+        if (!claimed) continue;
+
+        const customerReason =
+            claimed.cancellationRequest?.reason ||
+            'Customer requested cancellation (auto-cancelled after OMS SLA elapsed)';
+
+        const res = await updateOrderStatusInternal(
+            String(claimed._id),
+            'cancelled',
+            `[Auto-Cancel SLA] Order automatically cancelled after OMS review window expired. Customer reason: ${customerReason}`,
+            { userId: null, name: 'system:auto-cancel-sla', isSystem: true }
+        );
+
+        if (!res.error) {
+            await Order.updateOne(
+                { _id: claimed._id },
+                { $set: { cancellationReason: customerReason } }
+            );
+            cancelledOrderNumbers.push(claimed.orderNumber);
+        }
+    }
+
+    return {
+        processedCount: cancelledOrderNumbers.length,
+        cancelledOrderNumbers,
+    };
 }

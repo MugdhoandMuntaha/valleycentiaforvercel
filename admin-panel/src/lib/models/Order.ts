@@ -81,6 +81,18 @@ export interface IFollowUp {
     resolution?: string | null;
 }
 
+export interface ICancellationRequest {
+    status: 'none' | 'pending' | 'approved' | 'rejected' | 'auto_cancelled';
+    reason: string | null;
+    productId?: mongoose.Types.ObjectId | null;
+    productName?: string | null;
+    requestedAt: Date | null;
+    deadlineAt: Date | null;
+    resolvedAt?: Date | null;
+    resolvedBy?: string | null;
+    resolutionNote?: string | null;
+}
+
 export interface IAssignedTo {
     userId: mongoose.Types.ObjectId | null;
     name: string | null;
@@ -138,6 +150,7 @@ export interface IOrder extends Document {
     deliveredAt: Date | null;
     cancelledAt: Date | null;
     cancellationReason: string | null;
+    cancellationRequest?: ICancellationRequest | null;
     transactionId: string | null;
     sslSessionKey: string | null;
     sslValId: string | null;
@@ -279,6 +292,21 @@ const OrderSchema = new Schema<IOrder>(
         deliveredAt: { type: Date, default: null },
         cancelledAt: { type: Date, default: null },
         cancellationReason: { type: String, default: null },
+        cancellationRequest: {
+            status: {
+                type: String,
+                enum: ['none', 'pending', 'approved', 'rejected', 'auto_cancelled'],
+                default: 'none',
+            },
+            reason: { type: String, default: null },
+            productId: { type: Schema.Types.ObjectId, ref: 'Product', default: null },
+            productName: { type: String, default: null },
+            requestedAt: { type: Date, default: null },
+            deadlineAt: { type: Date, default: null },
+            resolvedAt: { type: Date, default: null },
+            resolvedBy: { type: String, default: null },
+            resolutionNote: { type: String, default: null },
+        },
         transactionId: { type: String, default: null },
         sslSessionKey: { type: String, default: null },
         sslValId: { type: String, default: null },
@@ -318,6 +346,7 @@ OrderSchema.index({ 'assignedTo.userId': 1 });
 OrderSchema.index({ 'assignedTo.userId': 1, status: 1 });
 OrderSchema.index({ 'followUp.status': 1, 'followUp.scheduledAt': 1 });
 OrderSchema.index({ 'followUp.scheduledAt': 1 });
+OrderSchema.index({ status: 1, 'cancellationRequest.status': 1, 'cancellationRequest.deadlineAt': 1 });
 OrderSchema.index({ userId: 1 });
 OrderSchema.index({ userId: 1, createdAt: -1 });
 OrderSchema.index({ createdAt: -1 });

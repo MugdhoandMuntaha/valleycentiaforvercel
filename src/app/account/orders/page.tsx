@@ -1,14 +1,17 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { motion } from 'framer-motion';
-import { Package, ShoppingBag, ArrowUpRight } from 'lucide-react';
+import { Package, ShoppingBag, ArrowUpRight, XCircle } from 'lucide-react';
 import { useAuth } from '@/lib/AuthContext';
 import { getUserOrders } from '@/lib/db/queries';
 import type { UserOrder } from '@/lib/db/queries';
 import AccountPageHeading from '@/components/account/AccountPageHeading';
+import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
+import CancellationStatusBadge from '@/components/account/CancellationStatusBadge';
+import RequestCancellationModal from '@/components/account/RequestCancellationModal';
 
 const PREVIEW_ORDERS: UserOrder[] = [
     {
@@ -162,6 +165,17 @@ export default function AccountOrdersPage() {
     const { user } = useAuth();
     const [orders, setOrders] = useState<UserOrder[]>([]);
     const [loading, setLoading] = useState(true);
+    const [cancelModalOrder, setCancelModalOrder] = useState<UserOrder | null>(null);
+
+    const reloadOrders = useCallback(async () => {
+        if (!user?.id) return;
+        try {
+            const data = await getUserOrders(user.id);
+            setOrders(data);
+        } catch {
+            // keep current orders
+        }
+    }, [user?.id]);
 
     useEffect(() => {
         let active = true;
@@ -197,6 +211,25 @@ export default function AccountOrdersPage() {
             active = false;
         };
     }, [user?.id]);
+
+    useEffect(() => {
+        const hasPending = orders.some((o) => o.status === 'pending');
+        if (!user?.id || !hasPending) return;
+
+        const onVisible = () => {
+            if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+                void reloadOrders();
+            }
+        };
+        window.addEventListener('focus', onVisible);
+        document.addEventListener('visibilitychange', onVisible);
+        const timer = window.setInterval(onVisible, 15000);
+        return () => {
+            window.removeEventListener('focus', onVisible);
+            document.removeEventListener('visibilitychange', onVisible);
+            window.clearInterval(timer);
+        };
+    }, [user?.id, orders, reloadOrders]);
 
     return (
         <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
@@ -346,38 +379,81 @@ export default function AccountOrdersPage() {
                                         </div>
                                     </div>
 
-                                    {/* Right: See Details Action Button */}
-                                    <Link
-                                        href={`/account/orders/${order.id}`}
-                                        aria-label={`See details for order #${order.order_number}`}
-                                        className="account-order-details-btn"
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: 6,
-                                            padding: '10px 18px',
-                                            minHeight: '44px',
-                                            borderRadius: 10,
-                                            fontSize: 13,
-                                            fontWeight: 700,
-                                            textDecoration: 'none',
-                                            whiteSpace: 'nowrap',
-                                            flexShrink: 0,
-                                            fontFamily: "'Inter', sans-serif",
-                                            transition: 'all 0.15s ease',
-                                            outline: 'none',
-                                        }}
-                                    >
-                                        <span>See Details</span>
-                                        <ArrowUpRight size={14} />
-                                    </Link>
+                                    {/* Right: Pending Cancel + See Details Action Button */}
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end', flexShrink: 0 }}>
+                                        {order.status === 'pending' && order.cancellation_request?.status === 'pending' ? (
+                                            <CancellationStatusBadge
+                                                cancellationRequest={order.cancellation_request}
+                                                onExpired={reloadOrders}
+                                                compact
+                                            />
+                                        ) : order.status === 'pending' && canCustomerRequestCancellation(order).allowed ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setCancelModalOrder(order)}
+                                                style={{
+                                                    display: 'inline-flex',
+                                                    alignItems: 'center',
+                                                    gap: 5,
+                                                    padding: '9px 12px',
+                                                    minHeight: '44px',
+                                                    borderRadius: 10,
+                                                    border: '1px solid rgba(220, 38, 38, 0.35)',
+                                                    background: '#fff5f5',
+                                                    color: '#dc2626',
+                                                    fontSize: 12,
+                                                    fontWeight: 700,
+                                                    cursor: 'pointer',
+                                                    whiteSpace: 'nowrap',
+                                                }}
+                                            >
+                                                <XCircle size={13} />
+                                                <span>Request Cancellation</span>
+                                            </button>
+                                        ) : null}
+
+                                        <Link
+                                            href={`/account/orders/${order.id}`}
+                                            aria-label={`See details for order #${order.order_number}`}
+                                            className="account-order-details-btn"
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center',
+                                                gap: 6,
+                                                padding: '10px 18px',
+                                                minHeight: '44px',
+                                                borderRadius: 10,
+                                                fontSize: 13,
+                                                fontWeight: 700,
+                                                textDecoration: 'none',
+                                                whiteSpace: 'nowrap',
+                                                flexShrink: 0,
+                                                fontFamily: "'Inter', sans-serif",
+                                                transition: 'all 0.15s ease',
+                                                outline: 'none',
+                                            }}
+                                        >
+                                            <span>See Details</span>
+                                            <ArrowUpRight size={14} />
+                                        </Link>
+                                    </div>
                                 </div>
                             );
                         })}
                     </div>
                 )}
             </div>
+
+            <RequestCancellationModal
+                isOpen={Boolean(cancelModalOrder)}
+                onClose={() => setCancelModalOrder(null)}
+                order={cancelModalOrder}
+                onSuccess={(updated) => {
+                    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+                }}
+                onExpiredOrLocked={() => void reloadOrders()}
+            />
 
             <style>{`
                 .account-order-card {

@@ -13,7 +13,7 @@ import {
     updateOrderTracking, AdminOrderDetail, getCourierEventsForOrder,
     bookCourier, syncCourierStatus, AdminCourierEventItem,
     getOrderNotificationLogs, resendOrderNotification, NotificationLogDto,
-    recordOrderActivity
+    recordOrderActivity, approveCancellationRequestAction
 } from '@/lib/db/omsQueries';
 import { VALID_ORDER_TRANSITIONS } from '@/lib/constants/orderTransitions';
 
@@ -46,6 +46,8 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
     // Notification states
     const [notificationLogs, setNotificationLogs] = useState<NotificationLogDto[]>([]);
     const [resendingLogId, setResendingLogId] = useState<string | null>(null);
+    const [approvingCancel, setApprovingCancel] = useState(false);
+    const [cancelNowMs, setCancelNowMs] = useState<number>(() => Date.now());
 
     const [msg, setMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -91,6 +93,41 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
         loadCourierEvents();
         loadNotificationLogs();
     }, [loadOrder, loadCourierEvents, loadNotificationLogs]);
+
+    // Live countdown for customer cancellation request SLA; refreshes automatically on expiry to run auto-cancel
+    useEffect(() => {
+        const cr = order?.cancellation_request;
+        if (!order || order.status !== 'pending' || cr?.status !== 'pending' || !cr.deadline_at) return;
+        let triggered = false;
+        const deadlineMs = new Date(cr.deadline_at).getTime();
+        const timer = window.setInterval(() => {
+            const now = Date.now();
+            setCancelNowMs(now);
+            if (!Number.isNaN(deadlineMs) && now >= deadlineMs && !triggered) {
+                triggered = true;
+                void loadOrder();
+            }
+        }, 1000);
+        return () => window.clearInterval(timer);
+    }, [order?.status, order?.cancellation_request?.status, order?.cancellation_request?.deadline_at, loadOrder]);
+
+    async function handleApproveCancellation() {
+        setApprovingCancel(true);
+        try {
+            const res = await approveCancellationRequestAction(id);
+            if (res.error) {
+                showFlash('err', res.error);
+            } else {
+                showFlash('ok', 'Customer cancellation request approved and order cancelled.');
+                await loadOrder();
+                await loadNotificationLogs();
+            }
+        } catch {
+            showFlash('err', 'Failed to approve cancellation request.');
+        } finally {
+            setApprovingCancel(false);
+        }
+    }
 
     async function handleResend(logId: string) {
         if (!window.confirm('Resend this notification to the customer? This will bypass deduplication once.')) {
@@ -633,6 +670,81 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
 
                 {/* Right Area (Order modifiers / Timeline) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+
+                    {/* Customer Cancellation Request SLA Panel */}
+                    {order.cancellation_request && order.cancellation_request.status !== 'none' && (
+                        <div style={{
+                            ...panelStyle,
+                            border: order.cancellation_request.status === 'pending' && order.status === 'pending'
+                                ? '1px solid rgba(239, 68, 68, 0.5)'
+                                : '1px solid var(--color-border)',
+                            background: order.cancellation_request.status === 'pending' && order.status === 'pending'
+                                ? 'rgba(239, 68, 68, 0.08)'
+                                : 'var(--color-bg-secondary)',
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
+                                <h3 style={{ ...panelTitleStyle, margin: 0, display: 'flex', alignItems: 'center', gap: 6, color: '#ef4444' }}>
+                                    <ShieldAlert size={15} /> Cancellation Request
+                                </h3>
+                                <span style={{
+                                    fontSize: 10, fontWeight: 800, textTransform: 'uppercase',
+                                    padding: '2px 8px', borderRadius: 999,
+                                    background: order.cancellation_request.status === 'pending' ? 'rgba(245, 158, 11, 0.2)' : 'rgba(156, 163, 175, 0.2)',
+                                    color: order.cancellation_request.status === 'pending' ? '#f59e0b' : 'var(--color-text-secondary)',
+                                }}>
+                                    {order.cancellation_request.status.replace(/_/g, ' ')}
+                                </span>
+                            </div>
+
+                            {order.cancellation_request.reason && (
+                                <p style={{ fontSize: 13, color: 'var(--color-text-primary)', margin: '0 0 10px', lineHeight: 1.5 }}>
+                                    <strong>Customer Reason:</strong> &ldquo;{order.cancellation_request.reason}&rdquo;
+                                </p>
+                            )}
+                            {order.cancellation_request.product_name && (
+                                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '0 0 10px' }}>
+                                    Requested from product: <strong>{order.cancellation_request.product_name}</strong>
+                                </p>
+                            )}
+
+                            {order.status === 'pending' && order.cancellation_request.status === 'pending' && order.cancellation_request.deadline_at && (() => {
+                                const remMs = Math.max(0, new Date(order.cancellation_request.deadline_at).getTime() - cancelNowMs);
+                                const totalSec = Math.ceil(remMs / 1000);
+                                const mins = Math.floor(totalSec / 60);
+                                const secs = totalSec % 60;
+                                return (
+                                    <>
+                                        <div style={{
+                                            padding: '8px 10px', borderRadius: 8,
+                                            background: 'rgba(245, 158, 11, 0.14)', color: '#f59e0b',
+                                            fontSize: 12, fontWeight: 700, marginBottom: 12,
+                                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                                        }}>
+                                            <span>Auto-cancel countdown:</span>
+                                            <span>{remMs <= 0 ? 'Expired (auto-cancelling...)' : `${mins}m ${String(secs).padStart(2, '0')}s`}</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            disabled={approvingCancel}
+                                            onClick={handleApproveCancellation}
+                                            style={{
+                                                ...submitButtonStyle,
+                                                background: '#dc2626',
+                                                color: '#ffffff',
+                                                marginTop: 0,
+                                            }}
+                                        >
+                                            {approvingCancel ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <ShieldAlert size={13} />}
+                                            Approve &amp; Cancel Order Now
+                                        </button>
+                                        <p style={{ fontSize: 11, color: 'var(--color-text-muted)', margin: '8px 0 0', lineHeight: 1.4 }}>
+                                            Confirming the order before the timer expires will lock customer cancellation.
+                                        </p>
+                                    </>
+                                );
+                            })()}
+                        </div>
+                    )}
                     
                     {/* Courier Logistics Panel */}
                     <div style={panelStyle}>

@@ -4,17 +4,22 @@ import React from 'react';
 import Link from 'next/link';
 import {
     Wallet, CheckCircle2, AlertCircle, MapPin,
-    Phone, ShoppingBag, Tag, Printer,
+    Phone, ShoppingBag, Tag, Printer, XCircle,
 } from 'lucide-react';
 import type { UserOrder } from '@/lib/db/queries';
 import { formatMoney, resolvePaymentBanner } from './invoiceUtils';
+import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
 
 export interface OrderInvoiceProps {
     order: UserOrder;
     showPrintButton?: boolean;
+    onRequestProductCancel?: (item: { productId: string; productName: string }) => void;
 }
 
-export default function OrderInvoice({ order, showPrintButton = true }: OrderInvoiceProps) {
+export default function OrderInvoice({ order, showPrintButton = true, onRequestProductCancel }: OrderInvoiceProps) {
+    const canCancelItem = Boolean(
+        onRequestProductCancel && order && canCustomerRequestCancellation(order).allowed
+    );
     if (!order) return null;
 
     const orderDate = new Date(order.created_at).toLocaleDateString('en-US', {
@@ -421,6 +426,36 @@ export default function OrderInvoice({ order, showPrintButton = true }: OrderInv
                                             {item.size}
                                         </span>
                                     )}
+                                    {canCancelItem && onRequestProductCancel && (
+                                        <button
+                                            type="button"
+                                            className="no-print"
+                                            onClick={() =>
+                                                onRequestProductCancel({
+                                                    productId: item.product_id,
+                                                    productName: item.size
+                                                        ? `${item.product_name} (${item.size})`
+                                                        : item.product_name,
+                                                })
+                                            }
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '3px 8px',
+                                                borderRadius: '6px',
+                                                border: '1px solid rgba(220, 38, 38, 0.35)',
+                                                background: '#fff5f5',
+                                                color: '#dc2626',
+                                                fontSize: '11px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            <XCircle size={11} />
+                                            Request Cancellation
+                                        </button>
+                                    )}
                                 </div>
                                 <span style={{ fontSize: '13px', color: '#444', textAlign: 'center' }}>
                                     {item.quantity}
@@ -483,8 +518,40 @@ export default function OrderInvoice({ order, showPrintButton = true }: OrderInv
                                         {formatMoney(item.total_price)}
                                     </div>
                                 </div>
-                                <div style={{ fontSize: '12px', color: '#777', marginTop: '4px' }}>
-                                    Qty: {item.quantity} × {formatMoney(item.unit_price)}
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                                    <div style={{ fontSize: '12px', color: '#777' }}>
+                                        Qty: {item.quantity} × {formatMoney(item.unit_price)}
+                                    </div>
+                                    {canCancelItem && onRequestProductCancel && (
+                                        <button
+                                            type="button"
+                                            className="no-print"
+                                            onClick={() =>
+                                                onRequestProductCancel({
+                                                    productId: item.product_id,
+                                                    productName: item.size
+                                                        ? `${item.product_name} (${item.size})`
+                                                        : item.product_name,
+                                                })
+                                            }
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '4px',
+                                                padding: '4px 9px',
+                                                borderRadius: '6px',
+                                                border: '1px solid rgba(220, 38, 38, 0.35)',
+                                                background: '#fff5f5',
+                                                color: '#dc2626',
+                                                fontSize: '11px',
+                                                fontWeight: 700,
+                                                cursor: 'pointer',
+                                            }}
+                                        >
+                                            <XCircle size={11} />
+                                            Request Cancellation
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         ))}

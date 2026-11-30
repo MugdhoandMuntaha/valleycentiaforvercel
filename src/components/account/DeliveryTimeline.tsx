@@ -18,10 +18,13 @@ import {
     formatLifecycleStatusLabel,
     type DeliveryTimelineStep,
 } from './deliveryTimelineUtils';
+import { canCustomerRequestCancellation } from '@/lib/cancellationUtils';
+import CancellationStatusBadge from './CancellationStatusBadge';
 
 interface DeliveryTimelineProps {
     order: UserOrder;
     onRefresh?: () => Promise<void> | void;
+    onRequestCancel?: () => void;
     refreshing?: boolean;
     variant?: 'light' | 'theme';
 }
@@ -110,12 +113,14 @@ function renderStepCircle(step: DeliveryTimelineStep, isTheme: boolean) {
 export default function DeliveryTimeline({
     order,
     onRefresh,
+    onRequestCancel,
     refreshing = false,
     variant = 'light',
 }: DeliveryTimelineProps) {
     const [showHistory, setShowHistory] = useState(false);
     const timeline = buildDeliveryTimeline(order);
     const isTheme = variant === 'theme';
+    const cancelEligibility = canCustomerRequestCancellation(order);
 
     const surfaceBg = isTheme ? 'var(--color-bg-secondary)' : '#ffffff';
     const surfaceBorder = isTheme ? '1px solid var(--color-border)' : '1px solid #f0f0f0';
@@ -196,34 +201,66 @@ export default function DeliveryTimeline({
                     </span>
                 </div>
 
-                {onRefresh && (
-                    <button
-                        type="button"
-                        onClick={() => onRefresh()}
-                        disabled={refreshing}
-                        aria-label="Refresh delivery status"
-                        style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            padding: '6px 12px',
-                            borderRadius: 999,
-                            border: subCardBorder,
-                            background: subCardBg,
-                            color: textPrimary,
-                            fontSize: 11,
-                            fontWeight: 600,
-                            cursor: refreshing ? 'wait' : 'pointer',
-                        }}
-                    >
-                        <RefreshCw
-                            size={12}
-                            style={refreshing ? { animation: 'spin 1s linear infinite' } : undefined}
-                        />
-                        {refreshing ? 'Syncing...' : 'Sync Status'}
-                    </button>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    {cancelEligibility.allowed && onRequestCancel && (
+                        <button
+                            type="button"
+                            onClick={onRequestCancel}
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '6px 12px',
+                                borderRadius: 999,
+                                border: '1px solid rgba(220, 38, 38, 0.35)',
+                                background: '#fff5f5',
+                                color: '#dc2626',
+                                fontSize: 11,
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            <XCircle size={12} />
+                            Request Cancellation
+                        </button>
+                    )}
+
+                    {onRefresh && (
+                        <button
+                            type="button"
+                            onClick={() => onRefresh()}
+                            disabled={refreshing}
+                            aria-label="Refresh delivery status"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '6px 12px',
+                                borderRadius: 999,
+                                border: subCardBorder,
+                                background: subCardBg,
+                                color: textPrimary,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                cursor: refreshing ? 'wait' : 'pointer',
+                            }}
+                        >
+                            <RefreshCw
+                                size={12}
+                                style={refreshing ? { animation: 'spin 1s linear infinite' } : undefined}
+                            />
+                            {refreshing ? 'Syncing...' : 'Sync Status'}
+                        </button>
+                    )}
+                </div>
             </div>
+
+            {order.status === 'pending' && order.cancellation_request?.status === 'pending' && (
+                <CancellationStatusBadge
+                    cancellationRequest={order.cancellation_request}
+                    onExpired={onRefresh}
+                />
+            )}
 
             {/* Desktop Horizontal 7-Step Connected Stepper */}
             <div className="delivery-timeline-desktop" style={{ position: 'relative', marginBottom: 22 }}>

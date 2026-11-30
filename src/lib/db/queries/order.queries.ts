@@ -5,6 +5,7 @@ import connectToDatabase from '@/lib/mongodb';
 import Order from '@/lib/models/Order';
 import User from '@/lib/models/User';
 import { getVerifiedUserId } from '@/lib/serverSession';
+import { processExpiredCancellationRequests } from '@/lib/services/cancellation.service';
 import type { UserOrder, UserPayment } from './types';
 
 function mapOrderRecord(o: any): UserOrder {
@@ -41,6 +42,19 @@ function mapOrderRecord(o: any): UserOrder {
         delivered_at: o.deliveredAt ? new Date(o.deliveredAt).toISOString() : null,
         cancelled_at: o.cancelledAt ? new Date(o.cancelledAt).toISOString() : null,
         cancellation_reason: o.cancellationReason || null,
+        cancellation_request: o.cancellationRequest && o.cancellationRequest.status && o.cancellationRequest.status !== 'none'
+            ? {
+                status: o.cancellationRequest.status,
+                reason: o.cancellationRequest.reason || null,
+                product_id: o.cancellationRequest.productId ? String(o.cancellationRequest.productId) : null,
+                product_name: o.cancellationRequest.productName || null,
+                requested_at: o.cancellationRequest.requestedAt ? new Date(o.cancellationRequest.requestedAt).toISOString() : null,
+                deadline_at: o.cancellationRequest.deadlineAt ? new Date(o.cancellationRequest.deadlineAt).toISOString() : null,
+                resolved_at: o.cancellationRequest.resolvedAt ? new Date(o.cancellationRequest.resolvedAt).toISOString() : null,
+                resolved_by: o.cancellationRequest.resolvedBy || null,
+                resolution_note: o.cancellationRequest.resolutionNote || null,
+            }
+            : null,
         status_history: (o.statusHistory || []).map((h: any) => ({
             status: h.status,
             note: h.note || null,
@@ -93,6 +107,7 @@ export async function getUserOrders(userId?: string): Promise<UserOrder[]> {
 
     await connectToDatabase();
     const identifiers = await resolveUserOrderIdentifiers(sessionUserId);
+    await processExpiredCancellationRequests({ userId: { $in: identifiers } });
     const orders = await Order.find({ userId: { $in: identifiers }, isDeleted: { $ne: true } })
         .sort({ createdAt: -1 })
         .lean();
@@ -116,6 +131,7 @@ export async function getUserOrderById(orderId: string, userId?: string): Promis
 
     await connectToDatabase();
     const identifiers = await resolveUserOrderIdentifiers(sessionUserId);
+    await processExpiredCancellationRequests({ _id: new mongoose.Types.ObjectId(orderId), userId: { $in: identifiers } });
     const order = await Order.findOne({ _id: orderId, userId: { $in: identifiers }, isDeleted: { $ne: true } }).lean();
     if (!order) return null;
     return mapOrderRecord(order);
@@ -168,6 +184,7 @@ export async function getOrderByOrderNumber(
     if (!orderNumber || typeof orderNumber !== 'string') return null;
 
     await connectToDatabase();
+    await processExpiredCancellationRequests({ orderNumber: orderNumber.trim() });
     const o = await Order.findOne({ orderNumber: orderNumber.trim(), isDeleted: { $ne: true } }).lean();
     if (!o) return null;
 
