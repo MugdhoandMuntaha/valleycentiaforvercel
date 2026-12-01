@@ -202,6 +202,7 @@ describe('Storefront Bug Fixes Regression Suite', () => {
             assert.ok(adminQueriesTs.includes('await requireAdminSession();'));
             assert.ok(!adminQueriesTs.includes('costPrice: discountedPrice'));
             assert.ok(!syncRoute.includes("updateData.role = 'customer'") && syncRoute.includes('$setOnInsert'));
+            assert.ok(syncRoute.includes("!isClerkAdmin ? { role: 'customer' } : {}"));
             assert.ok(profileRoute.includes('client.users.updateUser(userId'));
             assert.ok(uploadRoute.includes('await auth()'));
             assert.ok(reviewQueries.includes('NODE_TEST_CONTEXT'));

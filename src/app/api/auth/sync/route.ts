@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
                 $set: updateData,
                 $setOnInsert: {
                     ...(!trustedEmail && email ? { email } : {}),
-                    role: isClerkAdmin ? 'admin' : 'customer',
+                    ...(!isClerkAdmin ? { role: 'customer' } : {}),
                     status: 'active',
                     isEmailVerified: Boolean(clerkEmail),
                     isPhoneVerified: Boolean(clerkPhone),
