@@ -6,7 +6,7 @@ import { motion } from 'framer-motion';
 import {
     Package, ArrowRight, Home, MapPin,
     Phone, Wallet, Printer, ShoppingBag, Tag,
-    Download, ImageIcon, FileText, Loader2,
+    ImageIcon, FileText, Loader2, Check, Copy, Truck,
 } from 'lucide-react';
 
 import OrderRewardsBox from '@/components/account/OrderRewardsBox';
@@ -36,7 +36,19 @@ export default function CODConfirmedPage() {
     const { user } = useAuth();
     const [order, setOrder] = useState<CODOrderData | null>(null);
     const [downloading, setDownloading] = useState<'pdf' | 'png' | null>(null);
+    const [copiedOrderNo, setCopiedOrderNo] = useState(false);
     const invoiceRef = useRef<HTMLDivElement>(null);
+
+    const handleCopyOrderNumber = async () => {
+        if (!order?.orderNumber || typeof navigator === 'undefined' || !navigator.clipboard) return;
+        try {
+            await navigator.clipboard.writeText(order.orderNumber);
+            setCopiedOrderNo(true);
+            window.setTimeout(() => setCopiedOrderNo(false), 1800);
+        } catch {
+            // Clipboard permission denied; selectable span remains copyable manually
+        }
+    };
 
     useEffect(() => {
         try {
@@ -121,13 +133,107 @@ export default function CODConfirmedPage() {
 
     if (!order) {
         return (
-            <div style={{ minHeight: '80vh', background: '#f8f8f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: "'Inter', sans-serif" }}>
-                <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} style={{ textAlign: 'center' }}>
-                    <Package size={40} color="#ccc" style={{ marginBottom: 16 }} />
-                    <p style={{ color: '#888', fontSize: 15 }}>No order data found.</p>
-                    <Link href="/" style={{ color: '#f5c518', fontWeight: 600, fontSize: 14, textDecoration: 'none', marginTop: 12, display: 'inline-block' }}>
-                        Go Home
-                    </Link>
+            <div
+                style={{
+                    minHeight: '78vh',
+                    background: '#F7F6F2',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '32px 16px',
+                    fontFamily: "'Inter', sans-serif",
+                }}
+            >
+                <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    style={{
+                        width: '100%',
+                        maxWidth: 440,
+                        background: '#ffffff',
+                        borderRadius: 20,
+                        border: '1px solid #EAE7DF',
+                        boxShadow: '0 8px 32px rgba(20, 20, 22, 0.04)',
+                        padding: '40px 28px',
+                        textAlign: 'center',
+                    }}
+                >
+                    <div
+                        style={{
+                            width: 56,
+                            height: 56,
+                            borderRadius: '50%',
+                            background: '#F7F6F2',
+                            border: '1px solid #EAE7DF',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            marginBottom: 16,
+                        }}
+                    >
+                        <Package size={26} color="#141416" />
+                    </div>
+                    <h1
+                        style={{
+                            fontFamily: "'Outfit', sans-serif",
+                            fontSize: 22,
+                            fontWeight: 800,
+                            color: '#141416',
+                            margin: '0 0 8px',
+                            letterSpacing: '-0.02em',
+                        }}
+                    >
+                        Order Session Not Found
+                    </h1>
+                    <p
+                        style={{
+                            color: '#666560',
+                            fontSize: 13.5,
+                            lineHeight: 1.6,
+                            margin: '0 0 24px',
+                        }}
+                    >
+                        Your confirmation receipt is cleared when a new session starts. Track an existing order or continue browsing.
+                    </p>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <Link
+                            href="/shop"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 8,
+                                padding: '13px 22px',
+                                borderRadius: 12,
+                                background: '#141416',
+                                color: '#ffffff',
+                                fontSize: 13.5,
+                                fontWeight: 700,
+                                textDecoration: 'none',
+                            }}
+                        >
+                            Continue Shopping <ArrowRight size={14} />
+                        </Link>
+                        <Link
+                            href="/track"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: 6,
+                                padding: '11px 18px',
+                                borderRadius: 12,
+                                background: '#F7F6F2',
+                                border: '1px solid #E5E1D8',
+                                color: '#141416',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                            }}
+                        >
+                            <Truck size={14} /> Track Existing Order
+                        </Link>
+                    </div>
                 </motion.div>
             </div>
         );
@@ -138,45 +244,177 @@ export default function CODConfirmedPage() {
     });
 
     return (
-        <div style={{ minHeight: '100vh', background: '#f8f8f5', fontFamily: "'Inter', sans-serif" }}>
-            {/* Success Banner */}
-            <div className="no-print" style={{ background: 'linear-gradient(135deg, #1a1a1a 0%, #2d2d2d 100%)', padding: '40px 0 48px', textAlign: 'center' }}>
-                <motion.div
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    transition={{ type: 'spring', stiffness: 200, delay: 0.1 }}
+        <div
+            className="cod-confirmed-page"
+            style={{
+                minHeight: '100vh',
+                background: '#F7F6F2',
+                borderTop: '1px solid #EAE7DF',
+                fontFamily: "'Inter', sans-serif",
+            }}
+        >
+            <div style={{ maxWidth: 1080, margin: '0 auto', padding: '32px 20px 68px' }}>
+                {/* Clean Light Editorial Confirmation Header (No dark slab, no micro-timeline) */}
+                <motion.header
+                    className="no-print cod-confirm-header"
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.3 }}
                     style={{
-                        width: 120, height: 120, display: 'flex',
-                        alignItems: 'center', justifyContent: 'center',
-                        margin: '0 auto 12px', overflow: 'hidden'
+                        background: '#ffffff',
+                        borderRadius: 18,
+                        border: '1px solid #EAE7DF',
+                        boxShadow: '0 4px 24px rgba(20, 20, 22, 0.04)',
+                        padding: '22px 26px',
+                        marginBottom: 24,
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 18,
                     }}
                 >
-                    <iframe
-                        src="https://lottie.host/embed/8d6dda2a-e2db-452d-88e6-0df48bbb7935/YFAPQBpKNg.lottie"
-                        style={{ border: 'none', width: '100%', height: '100%' }}
-                        title="Order Confirmed"
-                    />
-                </motion.div>
-                <motion.h1
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.25 }}
-                    style={{ fontFamily: "'Outfit', sans-serif", fontSize: 28, fontWeight: 800, color: '#fff', margin: '0 0 6px' }}
-                >
-                    Order Placed!
-                </motion.h1>
-                <motion.p
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ delay: 0.35 }}
-                    style={{ fontSize: 14, color: 'rgba(255,255,255,0.55)' }}
-                >
-                    Cash on Delivery — Pay when you receive your order
-                </motion.p>
-            </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 16, flex: '1 1 320px', minWidth: 0 }}>
+                        <motion.div
+                            initial={{ scale: 0.85, opacity: 0 }}
+                            animate={{ scale: 1, opacity: 1 }}
+                            transition={{ type: 'spring', stiffness: 220, delay: 0.08 }}
+                            style={{
+                                width: 68,
+                                height: 68,
+                                borderRadius: 16,
+                                background: 'rgba(22, 163, 74, 0.07)',
+                                border: '1px solid rgba(22, 163, 74, 0.16)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                flexShrink: 0,
+                                overflow: 'hidden',
+                            }}
+                        >
+                            <iframe
+                                src="https://lottie.host/embed/8d6dda2a-e2db-452d-88e6-0df48bbb7935/YFAPQBpKNg.lottie"
+                                style={{ border: 'none', width: 64, height: 64, pointerEvents: 'none' }}
+                                title="Order Confirmed"
+                            />
+                        </motion.div>
 
-            {/* Invoice Card */}
-            <div style={{ maxWidth: 680, margin: '-24px auto 0', padding: '0 16px 60px' }}>
+                        <div style={{ minWidth: 0 }}>
+                            <div
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '4px 10px',
+                                    borderRadius: 999,
+                                    background: 'rgba(22, 163, 74, 0.09)',
+                                    border: '1px solid rgba(22, 163, 74, 0.22)',
+                                    color: '#15803d',
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    letterSpacing: '0.04em',
+                                    textTransform: 'uppercase',
+                                    marginBottom: 8,
+                                }}
+                            >
+                                <Check size={12} strokeWidth={2.7} />
+                                Cash on Delivery Confirmed
+                            </div>
+                            <h1
+                                style={{
+                                    fontFamily: "'Outfit', sans-serif",
+                                    fontSize: 28,
+                                    fontWeight: 800,
+                                    color: '#141416',
+                                    margin: '0 0 4px',
+                                    letterSpacing: '-0.025em',
+                                    lineHeight: 1.15,
+                                }}
+                            >
+                                Order Placed!
+                            </h1>
+                            <p
+                                style={{
+                                    fontSize: 13.5,
+                                    color: '#5C5A54',
+                                    margin: 0,
+                                    lineHeight: 1.5,
+                                }}
+                            >
+                                Cash on Delivery — Please pay{' '}
+                                <strong style={{ color: '#141416' }}>৳{order.total.toLocaleString()}</strong> when your order arrives.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div
+                        style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'flex-end',
+                            gap: 6,
+                            flexShrink: 0,
+                        }}
+                        className="cod-confirm-ref-wrap"
+                    >
+                        <span
+                            style={{
+                                fontSize: 10.5,
+                                fontWeight: 700,
+                                color: '#8A867D',
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.08em',
+                            }}
+                        >
+                            Order Reference
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span
+                                className="selectable"
+                                style={{
+                                    fontFamily: "'Outfit', sans-serif",
+                                    fontSize: 16,
+                                    fontWeight: 800,
+                                    color: '#141416',
+                                    letterSpacing: '0.02em',
+                                    background: '#F7F6F2',
+                                    border: '1px solid #E5E1D8',
+                                    padding: '7px 12px',
+                                    borderRadius: 10,
+                                }}
+                            >
+                                {order.orderNumber}
+                            </span>
+                            <button
+                                type="button"
+                                onClick={handleCopyOrderNumber}
+                                aria-label="Copy order number"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: 5,
+                                    padding: '8px 11px',
+                                    borderRadius: 10,
+                                    border: '1px solid #E5E1D8',
+                                    background: copiedOrderNo ? '#141416' : '#ffffff',
+                                    color: copiedOrderNo ? '#ffffff' : '#141416',
+                                    fontSize: 12,
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    transition: 'all 0.15s ease',
+                                }}
+                            >
+                                {copiedOrderNo ? <Check size={13} /> : <Copy size={13} />}
+                                {copiedOrderNo ? 'Copied' : 'Copy'}
+                            </button>
+                        </div>
+                    </div>
+                </motion.header>
+
+                {/* Asymmetric Editorial Workspace: Left Invoice (Unchanged) + Right Utility Rail */}
+                <div className="cod-confirmed-workspace">
+                    {/* Left Column: Invoice Card (Kept Unchanged) */}
+                    <div style={{ minWidth: 0 }}>
                 <motion.div
                     ref={invoiceRef}
                     id="printable-invoice"
@@ -356,130 +594,301 @@ export default function CODConfirmedPage() {
                         Please keep the exact amount ready at the time of delivery. Our delivery partner will collect ৳{order.total.toLocaleString()} upon arrival.
                     </div>
                 </motion.div>
-
-                {/* Rewards Earned Box */}
-                <div className="no-print">
-                    <OrderRewardsBox
-                        eligibleAmount={Math.max(0, (order.subtotal || 0) - (order.promoDiscount || 0))}
-                        isDelivered={false}
-                        previewMember={typeof window !== 'undefined' && window.location.search.includes('preview=1')}
-                    />
-                </div>
-
-                {/* ── Action Buttons ── */}
-                <motion.div
-                    className="no-print"
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.5 }}
-                    style={{ marginTop: 24 }}
-                >
-                    {/* Download buttons row */}
-                    <div style={{
-                        display: 'flex', gap: 10, marginBottom: 12,
-                        flexWrap: 'wrap',
-                    }}>
-                        {/* Download PDF */}
-                        <button
-                            onClick={handleDownloadPDF}
-                            disabled={downloading !== null}
-                            style={{
-                                flex: 1, minWidth: 140,
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                padding: '13px 20px',
-                                background: downloading === 'pdf' ? '#2a2a2a' : '#1a1a1a',
-                                color: '#f5c518', borderRadius: 14, fontSize: 13, fontWeight: 700,
-                                border: '1.5px solid rgba(245,197,24,0.25)', cursor: downloading ? 'wait' : 'pointer',
-                                fontFamily: "'Inter', sans-serif", transition: 'all 0.2s',
-                                opacity: downloading !== null && downloading !== 'pdf' ? 0.5 : 1,
-                            }}
-                        >
-                            {downloading === 'pdf' ? (
-                                <><Loader2 size={15} style={{ animation: 'spin 0.9s linear infinite' }} /> Generating...</>
-                            ) : (
-                                <><FileText size={15} /> Download PDF</>
-                            )}
-                        </button>
-
-                        {/* Download PNG */}
-                        <button
-                            onClick={handleDownloadPNG}
-                            disabled={downloading !== null}
-                            style={{
-                                flex: 1, minWidth: 140,
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                padding: '13px 20px',
-                                background: downloading === 'png' ? 'rgba(245,197,24,0.12)' : 'rgba(245,197,24,0.08)',
-                                color: '#b8960a', borderRadius: 14, fontSize: 13, fontWeight: 700,
-                                border: '1.5px solid rgba(245,197,24,0.3)', cursor: downloading ? 'wait' : 'pointer',
-                                fontFamily: "'Inter', sans-serif", transition: 'all 0.2s',
-                                opacity: downloading !== null && downloading !== 'png' ? 0.5 : 1,
-                            }}
-                        >
-                            {downloading === 'png' ? (
-                                <><Loader2 size={15} style={{ animation: 'spin 0.9s linear infinite' }} /> Generating...</>
-                            ) : (
-                                <><ImageIcon size={15} /> Download PNG</>
-                            )}
-                        </button>
-
-                        {/* Print */}
-                        <button
-                            onClick={() => window.print()}
-                            disabled={downloading !== null}
-                            style={{
-                                flex: 1, minWidth: 140,
-                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                                padding: '13px 20px',
-                                background: '#fff', color: '#555', borderRadius: 14, fontSize: 13, fontWeight: 700,
-                                border: '1.5px solid #e0e0e0', cursor: 'pointer',
-                                fontFamily: "'Inter', sans-serif", transition: 'all 0.2s',
-                                opacity: downloading !== null ? 0.5 : 1,
-                            }}
-                        >
-                            <Printer size={15} /> Print
-                        </button>
                     </div>
 
-                    {/* Navigation buttons */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                        <Link href="/shop" style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 8, width: '100%',
-                            padding: '14px 32px', background: 'linear-gradient(135deg, #f5c518, #e6b800)',
-                            color: '#1a1a1a', borderRadius: 14, fontSize: 14, fontWeight: 700,
-                            textDecoration: 'none', fontFamily: "'Inter', sans-serif",
-                            justifyContent: 'center',
-                            boxShadow: '0 4px 16px rgba(245,197,24,0.3)',
-                        }}>
-                            <Package size={16} /> Continue Shopping <ArrowRight size={14} />
-                        </Link>
-                        {user && (
-                            <Link href="/account/orders" style={{
-                                display: 'inline-flex', alignItems: 'center', gap: 6,
-                                color: '#1a1a1a', fontSize: 13, textDecoration: 'none', fontWeight: 600,
-                                padding: '6px 0',
-                            }}>
-                                View My Orders
+                    {/* Right Sticky Action Rail */}
+                    <motion.aside
+                        className="no-print cod-confirmed-rail"
+                        initial={{ opacity: 0, y: 12 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: 0.22, duration: 0.3 }}
+                    >
+                        {/* Invoice Document Export Card */}
+                        <div
+                            style={{
+                                background: '#ffffff',
+                                borderRadius: 16,
+                                border: '1px solid #EAE7DF',
+                                boxShadow: '0 4px 20px rgba(20, 20, 22, 0.03)',
+                                padding: '20px',
+                            }}
+                        >
+                            <div
+                                style={{
+                                    fontSize: 10.5,
+                                    fontWeight: 700,
+                                    color: '#8A867D',
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.08em',
+                                    marginBottom: 4,
+                                }}
+                            >
+                                Receipt &amp; Export
+                            </div>
+                            <h2
+                                style={{
+                                    fontFamily: "'Outfit', sans-serif",
+                                    fontSize: 17,
+                                    fontWeight: 800,
+                                    color: '#141416',
+                                    margin: '0 0 14px',
+                                }}
+                            >
+                                Save Your Invoice
+                            </h2>
+
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                                {/* Primary PDF Export */}
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadPDF}
+                                    disabled={downloading !== null}
+                                    style={{
+                                        width: '100%',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: 8,
+                                        padding: '13px 18px',
+                                        background: '#141416',
+                                        color: '#ffffff',
+                                        borderRadius: 12,
+                                        fontSize: 13.5,
+                                        fontWeight: 700,
+                                        border: '1px solid #141416',
+                                        cursor: downloading ? 'wait' : 'pointer',
+                                        fontFamily: "'Inter', sans-serif",
+                                        transition: 'opacity 0.15s ease',
+                                        opacity: downloading !== null && downloading !== 'pdf' ? 0.55 : 1,
+                                    }}
+                                >
+                                    {downloading === 'pdf' ? (
+                                        <><Loader2 size={15} style={{ animation: 'spin 0.9s linear infinite' }} /> Generating PDF...</>
+                                    ) : (
+                                        <><FileText size={15} /> Download PDF</>
+                                    )}
+                                </button>
+
+                                {/* Secondary PNG + Print Row */}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                                    <button
+                                        type="button"
+                                        onClick={handleDownloadPNG}
+                                        disabled={downloading !== null}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            gap: 6,
+                                            padding: '11px 12px',
+                                            background: '#F7F6F2',
+                                            color: '#141416',
+                                            borderRadius: 12,
+                                            fontSize: 12.5,
+                                            fontWeight: 600,
+                                            border: '1px solid #E5E1D8',
+                                            cursor: downloading ? 'wait' : 'pointer',
+                                            fontFamily: "'Inter', sans-serif",
+                                            transition: 'background 0.15s ease',
+                                            opacity: downloading !== null && downloading !== 'png' ? 0.55 : 1,
+                                        }}
+                                    >
+                                        {downloading === 'png' ? (
+                                            <><Loader2 size={14} style={{ animation: 'spin 0.9s linear infinite' }} /> Exporting...</>
+                                        ) : (
+                                            <><ImageIcon size={14} /> Save PNG</>
+                                        )}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={() => window.print()}
+                                        disabled={downloading !== null}
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            justifyContent: 'center',
+                                            gap: 6,
+                                            padding: '11px 12px',
+                                            background: '#ffffff',
+                                            color: '#141416',
+                                            borderRadius: 12,
+                                            fontSize: 12.5,
+                                            fontWeight: 600,
+                                            border: '1px solid #E5E1D8',
+                                            cursor: 'pointer',
+                                            fontFamily: "'Inter', sans-serif",
+                                            transition: 'background 0.15s ease',
+                                            opacity: downloading !== null ? 0.55 : 1,
+                                        }}
+                                    >
+                                        <Printer size={14} /> Print
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Rewards Earned Box */}
+                        <div className="cod-rewards-wrap">
+                            <OrderRewardsBox
+                                eligibleAmount={Math.max(0, (order.subtotal || 0) - (order.promoDiscount || 0))}
+                                isDelivered={false}
+                                previewMember={typeof window !== 'undefined' && window.location.search.includes('preview=1')}
+                            />
+                        </div>
+
+                        {/* Navigation & Tracking Actions Card */}
+                        <div
+                            style={{
+                                background: '#ffffff',
+                                borderRadius: 16,
+                                border: '1px solid #EAE7DF',
+                                boxShadow: '0 4px 20px rgba(20, 20, 22, 0.03)',
+                                padding: '18px 20px',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 10,
+                            }}
+                        >
+                            <Link
+                                href={`/track?order=${encodeURIComponent(order.orderNumber)}`}
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 8,
+                                    width: '100%',
+                                    padding: '13px 18px',
+                                    background: 'linear-gradient(135deg, #F5C518, #E2B30B)',
+                                    color: '#141416',
+                                    borderRadius: 12,
+                                    fontSize: 13.5,
+                                    fontWeight: 700,
+                                    textDecoration: 'none',
+                                    fontFamily: "'Inter', sans-serif",
+                                    boxShadow: '0 4px 14px rgba(245, 197, 24, 0.25)',
+                                }}
+                            >
+                                <Truck size={15} /> Track This Order
                             </Link>
-                        )}
-                        <Link href="/" style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 6,
-                            color: '#999', fontSize: 13, textDecoration: 'none', fontWeight: 500,
-                            padding: '4px 0',
-                        }}>
-                            <Home size={14} /> Back to Home
-                        </Link>
-                    </div>
-                </motion.div>
+
+                            <Link
+                                href="/shop"
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: 8,
+                                    width: '100%',
+                                    padding: '12px 18px',
+                                    background: '#F7F6F2',
+                                    color: '#141416',
+                                    borderRadius: 12,
+                                    border: '1px solid #E5E1D8',
+                                    fontSize: 13,
+                                    fontWeight: 600,
+                                    textDecoration: 'none',
+                                    fontFamily: "'Inter', sans-serif",
+                                }}
+                            >
+                                <Package size={15} /> Continue Shopping <ArrowRight size={14} />
+                            </Link>
+
+                            <div
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: user ? 'space-between' : 'center',
+                                    paddingTop: 6,
+                                    borderTop: '1px solid #F0EDE5',
+                                    marginTop: 2,
+                                }}
+                            >
+                                {user && (
+                                    <Link
+                                        href="/account/orders"
+                                        style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: 5,
+                                            color: '#141416',
+                                            fontSize: 12.5,
+                                            textDecoration: 'none',
+                                            fontWeight: 600,
+                                            padding: '4px 0',
+                                        }}
+                                    >
+                                        View My Orders <ArrowRight size={12} />
+                                    </Link>
+                                )}
+                                <Link
+                                    href="/"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        gap: 5,
+                                        color: '#666560',
+                                        fontSize: 12.5,
+                                        textDecoration: 'none',
+                                        fontWeight: 500,
+                                        padding: '4px 0',
+                                    }}
+                                >
+                                    <Home size={13} /> Back to Home
+                                </Link>
+                            </div>
+                        </div>
+                    </motion.aside>
+                </div>
             </div>
 
             <style>{`
                 @keyframes spin { to { transform: rotate(360deg); } }
+                .cod-confirmed-workspace {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) 360px;
+                    gap: 24px;
+                    align-items: start;
+                }
+                .cod-confirmed-rail {
+                    position: sticky;
+                    top: 96px;
+                    display: flex;
+                    flex-direction: column;
+                    gap: 16px;
+                }
+                .cod-rewards-wrap .order-rewards-box {
+                    margin-top: 0 !important;
+                    margin-bottom: 0 !important;
+                    border: 1px solid #EAE7DF !important;
+                    border-radius: 16px !important;
+                    box-shadow: 0 4px 20px rgba(20, 20, 22, 0.03);
+                }
+                @media (max-width: 940px) {
+                    .cod-confirmed-workspace {
+                        grid-template-columns: minmax(0, 1fr);
+                    }
+                    .cod-confirmed-rail {
+                        position: static;
+                    }
+                    .cod-confirm-ref-wrap {
+                        align-items: flex-start !important;
+                    }
+                }
                 @media (max-width: 480px) {
+                    .cod-confirm-header {
+                        padding: 18px 16px !important;
+                    }
                     #printable-invoice { border-radius: 14px !important; }
                     #printable-invoice > div { padding-left: 16px !important; padding-right: 16px !important; }
                     .cod-items-grid {
                         grid-template-columns: 1fr 40px 60px 70px !important;
+                    }
+                }
+                @media (prefers-reduced-motion: reduce) {
+                    .cod-confirmed-page * {
+                        animation: none !important;
+                        transition: none !important;
                     }
                 }
             `}</style>
