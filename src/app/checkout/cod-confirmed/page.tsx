@@ -748,21 +748,18 @@ export default function CODConfirmedPage() {
                                     <Printer size={14} style={{ flexShrink: 0 }} /> Print
                                 </button>
                             </div>
-                        </div>
 
-                        {/* Navigation & Tracking Actions Card */}
-                        <div
-                            style={{
-                                background: '#ffffff',
-                                borderRadius: 16,
-                                border: '1px solid #EAE7DF',
-                                boxShadow: '0 4px 20px rgba(20, 20, 22, 0.03)',
-                                padding: '18px 20px',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: 10,
-                            }}
-                        >
+                            {/* Navigation & Tracking Actions */}
+                            <div
+                                style={{
+                                    marginTop: 16,
+                                    paddingTop: 16,
+                                    borderTop: '1px solid #F0EDE5',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: 10,
+                                }}
+                            >
                             <Link
                                 href={`/track?order=${encodeURIComponent(order.orderNumber)}`}
                                 style={{
@@ -850,6 +847,7 @@ export default function CODConfirmedPage() {
                                     <Home size={13} /> Back to Home
                                 </Link>
                             </div>
+                        </div>
                         </div>
                     </motion.aside>
                 </div>
