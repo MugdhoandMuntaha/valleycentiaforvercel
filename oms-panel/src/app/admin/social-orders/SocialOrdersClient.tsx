@@ -36,25 +36,25 @@ import type { SocialChannel, SocialConversationDto } from '@/lib/social/types';
 
 function formatChannelBadge(channel: SocialChannel) {
     if (channel === 'instagram') {
-        return { label: 'Instagram', bg: 'rgba(236, 72, 153, 0.16)', color: '#f472b6', border: 'rgba(236, 72, 153, 0.4)' };
+        return { label: 'Instagram', bg: 'var(--color-pink-bg)', color: 'var(--color-pink-text)', border: 'rgba(236, 72, 153, 0.4)' };
     }
     if (channel === 'messenger') {
-        return { label: 'Messenger', bg: 'rgba(59, 130, 246, 0.16)', color: '#60a5fa', border: 'rgba(59, 130, 246, 0.4)' };
+        return { label: 'Messenger', bg: 'var(--color-info-bg)', color: 'var(--color-info-text)', border: 'rgba(59, 130, 246, 0.4)' };
     }
-    return { label: 'WhatsApp', bg: 'rgba(34, 197, 94, 0.16)', color: '#4ade80', border: 'rgba(34, 197, 94, 0.4)' };
+    return { label: 'WhatsApp', bg: 'var(--color-success-bg)', color: 'var(--color-success-text)', border: 'rgba(34, 197, 94, 0.4)' };
 }
 
 function formatStatusBadge(status: SocialConversationDto['status']) {
     if (status === 'order_created') {
-        return { label: 'Order Created', bg: 'rgba(34, 197, 94, 0.15)', color: '#4ade80' };
+        return { label: 'Order Created', bg: 'var(--color-success-bg)', color: 'var(--color-success-text)' };
     }
     if (status === 'ready_for_review') {
-        return { label: 'AI Ready for Review', bg: 'rgba(245, 197, 24, 0.16)', color: '#facc15' };
+        return { label: 'AI Ready for Review', bg: 'var(--color-badge-gold-bg)', color: 'var(--color-badge-gold-text)' };
     }
     if (status === 'dismissed') {
-        return { label: 'Dismissed', bg: 'rgba(113, 113, 122, 0.2)', color: '#a1a1aa' };
+        return { label: 'Dismissed', bg: 'var(--color-subtle-bg)', color: 'var(--color-text-secondary)' };
     }
-    return { label: 'Collecting Details', bg: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8' };
+    return { label: 'Collecting Details', bg: 'var(--color-cyan-bg)', color: 'var(--color-cyan-text)' };
 }
 
 interface EditableItem {
@@ -391,9 +391,9 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
                         style={{
                             padding: '8px 14px',
                             borderRadius: 8,
-                            background: 'rgba(245, 197, 24, 0.14)',
-                            border: '1px solid rgba(245, 197, 24, 0.45)',
-                            color: '#facc15',
+                            background: 'var(--color-badge-gold-bg)',
+                            border: '1px solid var(--color-badge-gold-border)',
+                            color: 'var(--color-badge-gold-text)',
                             fontSize: 13,
                             fontWeight: 700,
                             cursor: 'pointer',
@@ -472,7 +472,7 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
                                     fontSize: 12,
                                 }}
                             >
-                                <div style={{ fontWeight: 600, color: item.ok ? '#4ade80' : '#fbbf24', marginBottom: 4 }}>
+                                <div style={{ fontWeight: 600, color: item.ok ? 'var(--color-success-text)' : 'var(--color-warning-text)', marginBottom: 4 }}>
                                     {item.ok ? 'Configured' : 'Needs Env Config'}
                                 </div>
                                 <div style={{ color: 'var(--color-text-secondary)' }}>{item.label}</div>
@@ -500,12 +500,12 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
             {/* Stats Row */}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12, marginBottom: 18 }}>
                 {[
-                    { label: 'Total Chats', value: data.stats.total, color: '#e4e4e7' },
-                    { label: 'Ready for Review', value: data.stats.readyForReview, color: '#facc15' },
-                    { label: 'Orders Created', value: data.stats.orderCreated, color: '#4ade80' },
-                    { label: 'Instagram DM', value: data.stats.instagram, color: '#f472b6' },
-                    { label: 'Messenger', value: data.stats.messenger, color: '#60a5fa' },
-                    { label: 'WhatsApp', value: data.stats.whatsapp, color: '#4ade80' },
+                    { label: 'Total Chats', value: data.stats.total, color: 'var(--color-text-primary)' },
+                    { label: 'Ready for Review', value: data.stats.readyForReview, color: 'var(--color-warning-text)' },
+                    { label: 'Orders Created', value: data.stats.orderCreated, color: 'var(--color-success-text)' },
+                    { label: 'Instagram DM', value: data.stats.instagram, color: 'var(--color-pink-text)' },
+                    { label: 'Messenger', value: data.stats.messenger, color: 'var(--color-info-text)' },
+                    { label: 'WhatsApp', value: data.stats.whatsapp, color: 'var(--color-success-text)' },
                 ].map(st => (
                     <div key={st.label} style={{ ...cardStyle, padding: '12px 16px' }}>
                         <div style={{ fontSize: 11, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: 0.6 }}>
@@ -653,7 +653,7 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
                                         <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-text-primary)' }}>
                                             {conv.extraction.customerName || conv.senderName || conv.senderHandle || conv.senderId}
                                             {conv.orderNumber && (
-                                                <span style={{ color: '#4ade80', marginLeft: 6, fontSize: 11 }}>
+                                                <span style={{ color: 'var(--color-success-text)', marginLeft: 6, fontSize: 11 }}>
                                                     #{conv.orderNumber}
                                                 </span>
                                             )}
@@ -764,9 +764,9 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
                                         style={{
                                             padding: '7px 14px',
                                             borderRadius: 8,
-                                            background: 'rgba(34, 197, 94, 0.16)',
+                                            background: 'var(--color-success-bg)',
                                             border: '1px solid rgba(34, 197, 94, 0.45)',
-                                            color: '#4ade80',
+                                            color: 'var(--color-success-text)',
                                             fontSize: 12,
                                             fontWeight: 700,
                                             textDecoration: 'none',
@@ -786,9 +786,9 @@ export default function SocialOrdersClient({ initialData }: { initialData: Socia
                             <div style={{
                                 padding: '10px 14px',
                                 borderRadius: 8,
-                                background: 'rgba(245, 158, 11, 0.12)',
+                                background: 'var(--color-warning-bg)',
                                 border: '1px solid rgba(245, 158, 11, 0.35)',
-                                color: '#fbbf24',
+                                color: 'var(--color-warning-text)',
                                 fontSize: 12,
                                 marginBottom: 14,
                                 display: 'flex',

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { LayoutShell } from '@/components/LayoutShell';
+import { PANEL_THEME_INIT_SCRIPT } from '@/lib/theme';
 
 export const metadata: Metadata = {
     title: 'Valleycentia — Order Management',
@@ -13,8 +14,9 @@ export default function RootLayout({
     children: React.ReactNode;
 }>) {
     return (
-        <html lang="en">
+        <html lang="en" suppressHydrationWarning>
             <head>
+                <script dangerouslySetInnerHTML={{ __html: PANEL_THEME_INIT_SCRIPT }} />
                 <link rel="preconnect" href="https://fonts.googleapis.com" />
                 <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
                 <link

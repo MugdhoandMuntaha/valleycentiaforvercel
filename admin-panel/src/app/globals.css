@@ -1,6 +1,9 @@
 @import "tailwindcss";
 
-:root {
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+
   /* Core brand palette */
   --color-bg: #0a0a0b;
   --color-bg-secondary: #111113;
@@ -8,12 +11,16 @@
   --color-bg-elevated: #222225;
   --color-surface: #18181b;
   --color-surface-hover: #27272a;
+  --color-subtle-bg: rgba(255, 255, 255, 0.035);
+  --color-subtle-border: rgba(255, 255, 255, 0.08);
 
   /* Accent */
   --color-accent: #c9a96e;
   --color-accent-light: #e2c992;
   --color-accent-dark: #a88a50;
   --color-accent-glow: rgba(201, 169, 110, 0.15);
+  --color-accent-contrast: #0a0a0b;
+  --gradient-brand-text: linear-gradient(135deg, #c9a96e 0%, #e2c992 50%, #c9a96e 100%);
 
   /* Text */
   --color-text-primary: #fafafa;
@@ -25,10 +32,28 @@
   --color-border: #27272a;
   --color-border-hover: #3f3f46;
 
-  /* Status */
+  /* Status & semantic badges */
   --color-success: #22c55e;
   --color-error: #ef4444;
   --color-warning: #f59e0b;
+  --color-badge-gold-bg: rgba(245, 197, 24, 0.12);
+  --color-badge-gold-text: #f5c518;
+  --color-badge-gold-border: rgba(245, 197, 24, 0.25);
+  --color-info-text: #60a5fa;
+  --color-info-bg: rgba(59, 130, 246, 0.12);
+  --color-success-text: #4ade80;
+  --color-success-bg: rgba(34, 197, 94, 0.12);
+  --color-warning-text: #fbbf24;
+  --color-warning-bg: rgba(245, 158, 11, 0.12);
+  --color-danger-text: #fca5a5;
+  --color-danger-bg: rgba(239, 68, 68, 0.12);
+  --color-purple-text: #c084fc;
+  --color-purple-bg: rgba(168, 85, 247, 0.14);
+  --color-pink-text: #f472b6;
+  --color-pink-bg: rgba(236, 72, 153, 0.14);
+  --color-cyan-text: #38bdf8;
+  --color-cyan-bg: rgba(14, 165, 233, 0.14);
+  --color-chart-grid: rgba(255, 255, 255, 0.06);
 
   /* Gradients */
   --gradient-hero: linear-gradient(135deg, #0a0a0b 0%, #1a1a2e 50%, #16213e 100%);
@@ -54,6 +79,74 @@
   --transition-fast: 150ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
   --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+
+  /* Editorial Alabaster Light Palette */
+  --color-bg: #f6f5f1;
+  --color-bg-secondary: #ffffff;
+  --color-bg-tertiary: #eeece5;
+  --color-bg-elevated: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-hover: #e6e3da;
+  --color-subtle-bg: rgba(20, 20, 22, 0.035);
+  --color-subtle-border: rgba(20, 20, 22, 0.12);
+
+  /* Warm metallic gold for CTA fills (>=7:1 w/ #0a0a0b) + deep bronze text accent (>=5.9:1 on #fff) */
+  --color-accent: #b8913a;
+  --color-accent-light: #cfa84e;
+  --color-accent-dark: #825d15;
+  --color-accent-glow: rgba(140, 101, 27, 0.11);
+  --color-accent-contrast: #0a0a0b;
+
+  /* Deep crisp ink hierarchy */
+  --color-text-primary: #141416;
+  --color-text-secondary: #4a4b52;
+  --color-text-muted: #6c6d75;
+  --color-text-accent: #825d15;
+
+  /* Hairline stone borders */
+  --color-border: #dedbd2;
+  --color-border-hover: #c5c1b6;
+
+  /* High-contrast Light Mode Status & Badges */
+  --color-success: #15803d;
+  --color-error: #dc2626;
+  --color-warning: #b45309;
+  --color-badge-gold-bg: rgba(155, 114, 35, 0.12);
+  --color-badge-gold-text: #7a5816;
+  --color-badge-gold-border: rgba(155, 114, 35, 0.28);
+  --color-info-text: #1d4ed8;
+  --color-info-bg: rgba(37, 99, 235, 0.1);
+  --color-success-text: #15803d;
+  --color-success-bg: rgba(21, 128, 61, 0.1);
+  --color-warning-text: #b45309;
+  --color-warning-bg: rgba(217, 119, 6, 0.12);
+  --color-danger-text: #b91c1c;
+  --color-danger-bg: rgba(220, 38, 38, 0.1);
+  --color-purple-text: #7e22ce;
+  --color-purple-bg: rgba(147, 51, 234, 0.1);
+  --color-pink-text: #be185d;
+  --color-pink-bg: rgba(219, 39, 119, 0.1);
+  --color-cyan-text: #0369a1;
+  --color-cyan-bg: rgba(2, 132, 199, 0.1);
+  --color-chart-grid: rgba(20, 20, 22, 0.08);
+
+  /* Light Gradients */
+  --gradient-hero: linear-gradient(135deg, #f6f5f1 0%, #eae6dc 100%);
+  --gradient-accent: linear-gradient(135deg, #c9a96e 0%, #dfc284 50%, #b8913a 100%);
+  --gradient-brand-text: linear-gradient(135deg, #7a5816 0%, #9b7223 50%, #704f12 100%);
+  --gradient-card: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.92) 100%);
+  --gradient-glassmorphism: linear-gradient(135deg, rgba(255, 255, 255, 0.85) 0%, rgba(248, 247, 243, 0.72) 100%);
+
+  /* Whisper-soft editorial shadows */
+  --shadow-sm: 0 1px 2px rgba(18, 18, 20, 0.05);
+  --shadow-md: 0 4px 10px -2px rgba(18, 18, 20, 0.07);
+  --shadow-lg: 0 12px 24px -6px rgba(18, 18, 20, 0.09);
+  --shadow-xl: 0 20px 32px -10px rgba(18, 18, 20, 0.12);
+  --shadow-glow: 0 0 24px rgba(155, 114, 35, 0.14);
 }
 
 * {
@@ -123,14 +216,35 @@ a {
   background: var(--gradient-glassmorphism);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--color-subtle-border);
 }
 
 .glass-strong {
   background: rgba(10, 10, 11, 0.85);
   backdrop-filter: blur(24px);
   -webkit-backdrop-filter: blur(24px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  border-bottom: 1px solid var(--color-subtle-border);
+}
+
+html[data-theme="light"] .glass-strong {
+  background: rgba(255, 255, 255, 0.88);
+}
+
+/* Native controls inherit active panel theme cleanly */
+select,
+option {
+  background-color: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+html[data-theme="light"] .shimmer-dark {
+  background: linear-gradient(90deg, #eae8e1 25%, #f5f4ef 50%, #eae8e1 75%) !important;
+  background-size: 200% 100% !important;
 }
 
 .text-gradient {

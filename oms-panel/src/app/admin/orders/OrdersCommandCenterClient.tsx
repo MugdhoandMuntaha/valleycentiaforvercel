@@ -899,30 +899,30 @@ export default function OrdersCommandCenterClient({
     const getStatusBadgeStyle = (status: string) => {
         switch (status) {
             case 'delivered':
-                return { bg: 'rgba(34, 197, 94, 0.12)', color: '#22c55e', border: 'rgba(34, 197, 94, 0.3)' };
+                return { bg: 'var(--color-success-bg)', color: 'var(--color-success-text)', border: 'rgba(34, 197, 94, 0.3)' };
             case 'shipped':
             case 'in_transit':
-                return { bg: 'rgba(99, 102, 241, 0.12)', color: '#818cf8', border: 'rgba(99, 102, 241, 0.3)' };
+                return { bg: 'var(--color-purple-bg)', color: 'var(--color-purple-text)', border: 'rgba(99, 102, 241, 0.3)' };
             case 'confirmed':
-                return { bg: 'rgba(59, 130, 246, 0.12)', color: '#60a5fa', border: 'rgba(59, 130, 246, 0.3)' };
+                return { bg: 'var(--color-info-bg)', color: 'var(--color-info-text)', border: 'rgba(59, 130, 246, 0.3)' };
             case 'processing':
-                return { bg: 'rgba(20, 184, 166, 0.12)', color: '#2dd4bf', border: 'rgba(20, 184, 166, 0.3)' };
+                return { bg: 'var(--color-cyan-bg)', color: 'var(--color-cyan-text)', border: 'rgba(20, 184, 166, 0.3)' };
             case 'on_hold':
             case 'courier_hold':
-                return { bg: 'rgba(249, 115, 22, 0.12)', color: '#fb923c', border: 'rgba(249, 115, 22, 0.3)' };
+                return { bg: 'var(--color-warning-bg)', color: 'var(--color-warning-text)', border: 'rgba(249, 115, 22, 0.3)' };
             case 'scheduled':
-                return { bg: 'rgba(6, 182, 212, 0.12)', color: '#22d3ee', border: 'rgba(6, 182, 212, 0.3)' };
+                return { bg: 'var(--color-cyan-bg)', color: 'var(--color-cyan-text)', border: 'rgba(6, 182, 212, 0.3)' };
             case 'incomplete':
-                return { bg: 'rgba(16, 185, 129, 0.12)', color: '#34d399', border: 'rgba(16, 185, 129, 0.3)' };
+                return { bg: 'var(--color-success-bg)', color: 'var(--color-success-text)', border: 'rgba(16, 185, 129, 0.3)' };
             case 'cancelled':
             case 'returning':
             case 'return_missing':
-                return { bg: 'rgba(239, 68, 68, 0.12)', color: '#f87171', border: 'rgba(239, 68, 68, 0.3)' };
+                return { bg: 'var(--color-danger-bg)', color: 'var(--color-danger-text)', border: 'rgba(239, 68, 68, 0.3)' };
             case 'return_received':
-                return { bg: 'rgba(225, 29, 72, 0.12)', color: '#fb7185', border: 'rgba(225, 29, 72, 0.3)' };
+                return { bg: 'var(--color-danger-bg)', color: 'var(--color-danger-text)', border: 'rgba(225, 29, 72, 0.3)' };
             case 'pending':
             default:
-                return { bg: 'rgba(245, 158, 11, 0.12)', color: '#fbbf24', border: 'rgba(245, 158, 11, 0.3)' };
+                return { bg: 'var(--color-warning-bg)', color: 'var(--color-warning-text)', border: 'rgba(245, 158, 11, 0.3)' };
         }
     };
 
@@ -1150,7 +1150,7 @@ export default function OrdersCommandCenterClient({
                                 gap: 6,
                                 padding: '5px 12px',
                                 borderRadius: 6,
-                                background: 'rgba(255, 255, 255, 0.05)',
+                                background: 'var(--color-subtle-bg)',
                                 border: '1px solid var(--color-border)',
                                 color: 'var(--color-text-primary)',
                                 fontSize: 12,
@@ -1194,7 +1194,7 @@ export default function OrdersCommandCenterClient({
                                             <span>Open: <strong style={{ color: 'var(--color-text-primary)' }}>{ag.openOrdersCount}</strong></span>
                                             <span>Cap: {ag.capacity}</span>
                                         </div>
-                                        <div style={{ width: '100%', height: 4, borderRadius: 2, background: 'rgba(255, 255, 255, 0.1)', overflow: 'hidden' }}>
+                                        <div style={{ width: '100%', height: 4, borderRadius: 2, background: 'var(--color-subtle-border)', overflow: 'hidden' }}>
                                             <div style={{ width: `${percent}%`, height: '100%', background: barColor }} />
                                         </div>
                                     </div>
@@ -1995,7 +1995,7 @@ export default function OrdersCommandCenterClient({
                                                         }}
                                                     >
                                                         {Array.from(new Set([order.status, ...(VALID_ORDER_TRANSITIONS[order.status] || [])])).map(st => (
-                                                            <option key={st} value={st} style={{ background: '#18181b', color: '#f4f4f5' }}>
+                                                            <option key={st} value={st} style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)' }}>
                                                                 {formatStatusLabel(st)}
                                                             </option>
                                                         ))}
@@ -2047,9 +2047,9 @@ export default function OrdersCommandCenterClient({
                                                             marginTop: 2,
                                                             padding: '4px 7px',
                                                             borderRadius: 6,
-                                                            background: 'rgba(239, 68, 68, 0.1)',
+                                                            background: 'var(--color-danger-bg)',
                                                             border: '1px solid rgba(239, 68, 68, 0.28)',
-                                                            color: '#fca5a5',
+                                                            color: 'var(--color-danger-text)',
                                                             fontSize: 10,
                                                             fontWeight: 600,
                                                             overflow: 'hidden',
@@ -2290,7 +2290,7 @@ export default function OrdersCommandCenterClient({
                                         }}
                                     >
                                         {Array.from(new Set([order.status, ...(VALID_ORDER_TRANSITIONS[order.status] || [])])).map(st => (
-                                            <option key={st} value={st} style={{ background: '#18181b', color: '#f4f4f5' }}>
+                                            <option key={st} value={st} style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)' }}>
                                                 {formatStatusLabel(st)}
                                             </option>
                                         ))}
@@ -2420,7 +2420,7 @@ export default function OrdersCommandCenterClient({
                     <button
                         onClick={handleAutoAssign}
                         disabled={autoAssigning}
-                        style={{ ...bulkActionWorkingBtnStyle, background: 'rgba(245, 197, 24, 0.15)', color: '#f5c518', borderColor: 'rgba(245, 197, 24, 0.3)' }}
+                        style={{ ...bulkActionWorkingBtnStyle, background: 'var(--color-badge-gold-bg)', color: 'var(--color-badge-gold-text)', borderColor: 'var(--color-badge-gold-border)' }}
                         title="Auto-assign selected orders round-robin to active agents"
                     >
                         {autoAssigning ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <Sparkles size={13} />} Auto-Assign

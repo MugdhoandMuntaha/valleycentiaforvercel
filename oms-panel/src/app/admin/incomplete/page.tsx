@@ -310,7 +310,7 @@ export default function IncompleteCartsPage() {
                                             </thead>
                                             <tbody>
                                                 {cart.items.map(item => (
-                                                    <tr key={item.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
+                                                    <tr key={item.id} style={{ borderBottom: '1px solid var(--color-subtle-border)' }}>
                                                         <td style={itemTdStyle}>
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                                                                 <div style={{

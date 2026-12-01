@@ -298,7 +298,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
             case 'failed':
                 return { bg: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', label: 'Failed' };
             default:
-                return { bg: 'rgba(245, 197, 24, 0.1)', color: '#f5c518', label: status };
+                return { bg: 'var(--color-badge-gold-bg)', color: 'var(--color-badge-gold-text)', label: status };
         }
     };
 
@@ -934,7 +934,7 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                                 style={inputStyle}
                             >
                                 {Array.from(new Set([order.status, ...(VALID_ORDER_TRANSITIONS[order.status] || [])])).map(st => (
-                                    <option key={st} value={st} style={{ background: '#18181b', color: '#f4f4f5' }}>
+                                    <option key={st} value={st} style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text-primary)' }}>
                                         {st.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')}
                                     </option>
                                 ))}

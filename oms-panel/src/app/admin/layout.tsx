@@ -24,6 +24,7 @@ import {
 import { useAuth } from '@/lib/AuthContext';
 import OrderAlertsBell from '@/components/admin/OrderAlertsBell';
 import { OrderEventsProvider } from '@/lib/OrderEventsContext';
+import { ThemeToggle } from '@/components/admin/ThemeToggle';
 
 const navItems = [
     { label: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -145,7 +146,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             fontFamily: "'Outfit', sans-serif",
                             fontSize: 18,
                             fontWeight: 700,
-                            background: 'var(--gradient-accent)',
+                            background: 'var(--gradient-brand-text)',
                             WebkitBackgroundClip: 'text',
                             WebkitTextFillColor: 'transparent',
                         }}>
@@ -204,7 +205,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                                     marginBottom: 4,
                                     fontSize: 14,
                                     fontWeight: isActive ? 600 : 400,
-                                    color: isActive ? 'var(--color-accent)' : 'var(--color-text-secondary)',
+                                    color: isActive ? 'var(--color-text-accent)' : 'var(--color-text-secondary)',
                                     background: isActive ? 'var(--color-accent-glow)' : 'transparent',
                                     transition: 'all var(--transition-fast)',
                                     textDecoration: 'none',
@@ -366,6 +367,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                     {/* Spacer */}
                     <div style={{ flex: 1 }} />
 
+                    {/* Theme switcher */}
+                    <ThemeToggle />
+
                     {/* Real-time Order Alerts Bell */}
                     <OrderAlertsBell />
 
@@ -381,8 +385,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             gap: 4,
                             fontSize: 11,
                             fontWeight: 600,
-                            color: '#f5c518',
-                            background: 'rgba(245,197,24,0.1)',
+                            color: 'var(--color-badge-gold-text)',
+                            background: 'var(--color-badge-gold-bg)',
+                            border: '1px solid var(--color-badge-gold-border)',
                             padding: '4px 10px',
                             borderRadius: 'var(--radius-md)',
                             textTransform: 'uppercase',

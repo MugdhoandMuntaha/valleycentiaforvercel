@@ -1106,7 +1106,7 @@ export default function ProductForm({ productId }: Props) {
                                         Shared (All Sizes)
                                         <span style={{
                                             background: isSelected ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
-                                            color: isSelected ? '#fff' : 'var(--color-text-muted)',
+                                            color: isSelected ? 'var(--color-accent-contrast)' : 'var(--color-text-muted)',
                                             borderRadius: '10px',
                                             padding: '1px 7px',
                                             fontSize: 11,
@@ -1148,7 +1148,7 @@ export default function ProductForm({ productId }: Props) {
                                         {label}
                                         <span style={{
                                             background: isSelected ? 'var(--color-accent)' : 'var(--color-bg-secondary)',
-                                            color: isSelected ? '#fff' : 'var(--color-text-muted)',
+                                            color: isSelected ? 'var(--color-accent-contrast)' : 'var(--color-text-muted)',
                                             borderRadius: '10px',
                                             padding: '1px 7px',
                                             fontSize: 11,

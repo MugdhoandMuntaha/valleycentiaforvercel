@@ -160,7 +160,7 @@ export default function SalesAnalyticsPage() {
                                 const y = 200 - ratio * 160;
                                 return (
                                     <g key={idx}>
-                                        <line x1="60" y1={y} x2="780" y2={y} stroke="rgba(255,255,255,0.06)" strokeWidth="1" strokeDasharray="4,4" />
+                                        <line x1="60" y1={y} x2="780" y2={y} stroke="var(--color-chart-grid)" strokeWidth="1" strokeDasharray="4,4" />
                                         <text x="50" y={y + 4} fill="var(--color-text-muted)" fontSize="10" textAnchor="end">
                                             {dailyMetric === 'revenue' ? `৳${Math.round(ratio * maxDailyVal).toLocaleString()}` : Math.round(ratio * maxDailyVal)}
                                         </text>

@@ -217,8 +217,8 @@ export default function CourierShipmentsClient({ initialData, initialParams }: C
         if (s.includes('transit') || s.includes('shipped') || s.includes('out_for_delivery')) {
             return {
                 label: s.includes('out') ? 'Out For Delivery' : 'In Transit',
-                color: '#38bdf8',
-                bg: 'rgba(56, 189, 248, 0.12)',
+                color: 'var(--color-cyan-text)',
+                bg: 'var(--color-cyan-bg)',
                 border: 'rgba(56, 189, 248, 0.25)',
                 icon: Truck,
             };
@@ -598,7 +598,7 @@ export default function CourierShipmentsClient({ initialData, initialParams }: C
                     <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 6 }}>
                         In Transit / Shipped
                     </div>
-                    <div style={{ fontSize: 22, fontWeight: 800, color: '#38bdf8' }}>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--color-cyan-text)' }}>
                         {initialData.counts.inTransit} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--color-text-muted)' }}>on road</span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--color-text-muted)', marginTop: 4 }}>
@@ -1253,9 +1253,9 @@ export default function CourierShipmentsClient({ initialData, initialParams }: C
                                 <div style={{
                                     padding: 14,
                                     borderRadius: 6,
-                                    background: 'rgba(239, 68, 68, 0.1)',
+                                    background: 'var(--color-danger-bg)',
                                     border: '1px solid rgba(239, 68, 68, 0.3)',
-                                    color: '#fca5a5',
+                                    color: 'var(--color-danger-text)',
                                     fontSize: 12
                                 }}>
                                     <strong>Query Error:</strong> {inspectData.error}

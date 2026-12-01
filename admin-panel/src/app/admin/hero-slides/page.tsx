@@ -425,8 +425,8 @@ export default function AdminHeroSlidesPage() {
             {error && !modalOpen && (
                 <div style={{
                     padding: '12px 16px', marginBottom: 16, borderRadius: 8,
-                    background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
-                    color: '#fca5a5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                    background: 'var(--color-danger-bg)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: 'var(--color-danger-text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
                     fontSize: 13,
                 }}>
                     <span>{error}</span>
@@ -435,7 +435,7 @@ export default function AdminHeroSlidesPage() {
                         onClick={() => void loadSlides()}
                         style={{
                             padding: '5px 12px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)',
-                            background: 'transparent', color: '#fecaca', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                            background: 'transparent', color: 'var(--color-danger-text)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
                         }}
                     >
                         Retry
@@ -716,7 +716,7 @@ export default function AdminHeroSlidesPage() {
                                     gap: 12,
                                 }}
                             >
-                                <span style={{ fontSize: 12, color: '#fbbf24', fontWeight: 500 }}>
+                                <span style={{ fontSize: 12, color: 'var(--color-warning-text)', fontWeight: 500 }}>
                                     You have unsaved changes. Discard them?
                                 </span>
                                 <div style={{ display: 'flex', gap: 8 }}>
@@ -1129,7 +1129,7 @@ export default function AdminHeroSlidesPage() {
                                                     width: '100%',
                                                     height: 5,
                                                     borderRadius: 999,
-                                                    background: 'rgba(255,255,255,0.08)',
+                                                    background: 'var(--color-subtle-bg)',
                                                     overflow: 'hidden',
                                                 }}>
                                                     <div style={{

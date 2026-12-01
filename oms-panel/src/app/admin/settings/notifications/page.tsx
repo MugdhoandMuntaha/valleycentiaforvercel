@@ -216,8 +216,8 @@ export default function NotificationSettingsPage() {
                                         justifyContent: 'space-between',
                                         padding: '10px 12px',
                                         borderRadius: 8,
-                                        border: isSelected ? '1px solid #f5c518' : '1px solid rgba(255, 255, 255, 0.05)',
-                                        background: isSelected ? 'rgba(245, 197, 24, 0.08)' : 'rgba(255, 255, 255, 0.02)',
+                                        border: isSelected ? '1px solid var(--color-accent)' : '1px solid var(--color-subtle-border)',
+                                        background: isSelected ? 'var(--color-badge-gold-bg)' : 'var(--color-subtle-bg)',
                                         cursor: 'pointer',
                                         textAlign: 'left',
                                         transition: 'all 0.15s ease',
@@ -225,13 +225,13 @@ export default function NotificationSettingsPage() {
                                 >
                                     <div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                            <span style={{ fontSize: 13, fontWeight: 600, color: isSelected ? '#f5c518' : 'var(--color-text-primary, #ffffff)' }}>
+                                            <span style={{ fontSize: 13, fontWeight: 600, color: isSelected ? 'var(--color-text-accent)' : 'var(--color-text-primary)' }}>
                                                 {tpl.key.toUpperCase()}
                                             </span>
-                                            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: tpl.channel === 'whatsapp' ? 'rgba(34, 197, 94, 0.15)' : 'rgba(6, 182, 212, 0.15)', color: tpl.channel === 'whatsapp' ? '#22c55e' : '#06b6d4', fontWeight: 700 }}>
+                                            <span style={{ fontSize: 10, padding: '1px 5px', borderRadius: 4, background: tpl.channel === 'whatsapp' ? 'var(--color-success-bg)' : 'var(--color-cyan-bg)', color: tpl.channel === 'whatsapp' ? 'var(--color-success-text)' : 'var(--color-cyan-text)', fontWeight: 700 }}>
                                                 {tpl.channel.toUpperCase()}
                                             </span>
-                                            <span style={{ fontSize: 10, padding: '1px 4px', borderRadius: 4, background: 'rgba(255,255,255,0.06)', color: '#a1a1aa' }}>
+                                            <span style={{ fontSize: 10, padding: '1px 4px', borderRadius: 4, background: 'var(--color-subtle-bg)', border: '1px solid var(--color-subtle-border)', color: 'var(--color-text-secondary)' }}>
                                                 {tpl.locale.toUpperCase()}
                                             </span>
                                         </div>
@@ -311,9 +311,9 @@ export default function NotificationSettingsPage() {
                                                 fontSize: 11,
                                                 padding: '4px 8px',
                                                 borderRadius: 6,
-                                                background: 'rgba(255, 255, 255, 0.05)',
-                                                border: '1px solid rgba(255, 255, 255, 0.1)',
-                                                color: '#f5c518',
+                                                background: 'var(--color-subtle-bg)',
+                                                border: '1px solid var(--color-subtle-border)',
+                                                color: 'var(--color-text-accent)',
                                                 cursor: 'pointer',
                                                 fontFamily: 'monospace',
                                             }}
@@ -333,9 +333,9 @@ export default function NotificationSettingsPage() {
                                     width: '100%',
                                     padding: 12,
                                     borderRadius: 8,
-                                    background: 'var(--color-bg, #0a0a0b)',
-                                    border: '1px solid var(--color-border, #27272a)',
-                                    color: '#ffffff',
+                                    background: 'var(--color-bg)',
+                                    border: '1px solid var(--color-border)',
+                                    color: 'var(--color-text-primary)',
                                     fontSize: 14,
                                     lineHeight: 1.5,
                                     fontFamily: 'inherit',
@@ -354,18 +354,18 @@ export default function NotificationSettingsPage() {
                                         padding: '8px 12px',
                                         marginTop: 8,
                                         borderRadius: 6,
-                                        background: 'rgba(255, 255, 255, 0.03)',
-                                        border: '1px solid rgba(255, 255, 255, 0.06)',
+                                        background: 'var(--color-subtle-bg)',
+                                        border: '1px solid var(--color-subtle-border)',
                                         fontSize: 12,
                                     }}
                                 >
                                     <div style={{ display: 'flex', gap: 14 }}>
                                         <span>
-                                            Encoding: <strong style={{ color: smsCalc.encoding === 'unicode' ? '#f59e0b' : '#22c55e' }}>{smsCalc.encoding.toUpperCase()}</strong>
+                                            Encoding: <strong style={{ color: smsCalc.encoding === 'unicode' ? 'var(--color-warning-text)' : 'var(--color-success-text)' }}>{smsCalc.encoding.toUpperCase()}</strong>
                                             {smsCalc.encoding === 'unicode' && ' (Bangla/Special)'}
                                         </span>
                                         <span>Characters: <strong>{smsCalc.charCount}</strong></span>
-                                        <span>Segments: <strong style={{ color: '#f5c518' }}>{smsCalc.segmentCount}</strong></span>
+                                        <span>Segments: <strong style={{ color: 'var(--color-text-accent)' }}>{smsCalc.segmentCount}</strong></span>
                                     </div>
                                     <span style={{ color: 'var(--color-text-muted, #71717a)' }}>
                                         {smsCalc.charsRemainingInSegment} chars remaining in segment
@@ -405,9 +405,9 @@ export default function NotificationSettingsPage() {
                                     style={{
                                         padding: 14,
                                         borderRadius: 8,
-                                        background: 'var(--color-bg, #0a0a0b)',
-                                        border: '1px solid var(--color-border, #27272a)',
-                                        color: '#e4e4e7',
+                                        background: 'var(--color-bg)',
+                                        border: '1px solid var(--color-border)',
+                                        color: 'var(--color-text-primary)',
                                         fontSize: 13,
                                         lineHeight: 1.6,
                                         whiteSpace: 'pre-wrap',
@@ -440,9 +440,9 @@ export default function NotificationSettingsPage() {
                                         flex: 1,
                                         padding: '8px 12px',
                                         borderRadius: 8,
-                                        background: 'var(--color-bg, #0a0a0b)',
-                                        border: '1px solid var(--color-border, #27272a)',
-                                        color: '#ffffff',
+                                        background: 'var(--color-bg)',
+                                        border: '1px solid var(--color-border)',
+                                        color: 'var(--color-text-primary)',
                                         fontSize: 13,
                                         outline: 'none',
                                     }}
@@ -454,9 +454,9 @@ export default function NotificationSettingsPage() {
                                     style={{
                                         padding: '8px 16px',
                                         borderRadius: 8,
-                                        background: 'rgba(245, 197, 24, 0.15)',
-                                        border: '1px solid rgba(245, 197, 24, 0.3)',
-                                        color: '#f5c518',
+                                        background: 'var(--color-badge-gold-bg)',
+                                        border: '1px solid var(--color-badge-gold-border)',
+                                        color: 'var(--color-badge-gold-text)',
                                         fontWeight: 600,
                                         fontSize: 13,
                                         cursor: 'pointer',

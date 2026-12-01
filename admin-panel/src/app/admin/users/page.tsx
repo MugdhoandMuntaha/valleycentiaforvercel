@@ -376,7 +376,7 @@ export default function AdminUsersPage() {
                         style={{
                             padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
                             background: activeTab === 'registered' ? 'var(--color-accent)' : 'transparent',
-                            color: activeTab === 'registered' ? '#000' : 'var(--color-text-secondary)',
+                            color: activeTab === 'registered' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
                             fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
                         }}
                     >
@@ -387,7 +387,7 @@ export default function AdminUsersPage() {
                         style={{
                             padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
                             background: activeTab === 'guests' ? 'var(--color-accent)' : 'transparent',
-                            color: activeTab === 'guests' ? '#000' : 'var(--color-text-secondary)',
+                            color: activeTab === 'guests' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
                             fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
                         }}
                     >
@@ -491,7 +491,7 @@ export default function AdminUsersPage() {
                 <div style={{ overflowX: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                         <thead>
-                            <tr style={{ borderBottom: '1px solid var(--color-border)', background: 'rgba(255,255,255,0.02)' }}>
+                            <tr style={{ borderBottom: '1px solid var(--color-border)', background: 'var(--color-subtle-bg)' }}>
                                 {activeTab === 'registered' ? (
                                     <>
                                         <th style={thStyle}>User</th>
@@ -580,7 +580,7 @@ export default function AdminUsersPage() {
                                                 {u.avatar_url ? (
                                                     <img src={u.avatar_url} alt="" style={{ width: 32, height: 32, borderRadius: '50%', objectFit: 'cover' }} />
                                                 ) : (
-                                                    <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--color-accent)', color: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>
+                                                    <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'var(--color-accent)', color: 'var(--color-accent-contrast)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 12 }}>
                                                         {u.full_name?.charAt(0).toUpperCase() || 'U'}
                                                     </div>
                                                 )}
@@ -635,7 +635,7 @@ export default function AdminUsersPage() {
                                         >
                                             <td style={{ padding: '12px 16px' }}>
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                                    <span style={{ fontSize: 10, padding: '2px 6px', background: 'rgba(255,255,255,0.08)', borderRadius: 4, color: 'var(--color-text-muted)' }}>
+                                                    <span style={{ fontSize: 10, padding: '2px 6px', background: 'var(--color-subtle-bg)', border: '1px solid var(--color-subtle-border)', borderRadius: 4, color: 'var(--color-text-muted)' }}>
                                                         GUEST
                                                     </span>
                                                     <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{g.name}</span>
@@ -673,7 +673,7 @@ export default function AdminUsersPage() {
                 {/* Pagination Controls */}
                 <div style={{
                     display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                    padding: '14px 20px', borderTop: '1px solid var(--color-border)', background: 'rgba(255,255,255,0.01)'
+                    padding: '14px 20px', borderTop: '1px solid var(--color-border)', background: 'var(--color-subtle-bg)'
                 }}>
                     <div style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>
                         Showing Page {activeTab === 'registered' ? userPage : guestPage} of {activeTab === 'registered' ? userTotalPages : guestTotalPages} ({activeTab === 'registered' ? userTotal : guestTotal} total)
@@ -724,12 +724,12 @@ export default function AdminUsersPage() {
                         <div style={{
                             padding: '18px 24px', borderBottom: '1px solid var(--color-border)',
                             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                            background: 'rgba(255,255,255,0.02)'
+                            background: 'var(--color-subtle-bg)'
                         }}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                                 <div style={{
                                     width: 38, height: 38, borderRadius: '50%', background: 'var(--color-accent)',
-                                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#000'
+                                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: 'var(--color-accent-contrast)'
                                 }}>
                                     {selectedUserId ? (modalDataUser?.user.full_name?.charAt(0) || 'U') : (modalDataGuest?.guest.name?.charAt(0) || 'G')}
                                 </div>
@@ -795,7 +795,7 @@ export default function AdminUsersPage() {
                                     <div style={{ color: 'var(--color-text-muted)', fontSize: 13, marginTop: 4 }}>{modalError}</div>
                                     <button
                                         onClick={() => selectedUserId ? handleOpenUserModal(selectedUserId) : handleOpenGuestModal(selectedGuestId!)}
-                                        style={{ marginTop: 16, padding: '8px 16px', background: 'var(--color-accent)', color: '#000', border: 'none', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}
+                                        style={{ marginTop: 16, padding: '8px 16px', background: 'var(--color-accent)', color: 'var(--color-accent-contrast)', border: 'none', borderRadius: 4, fontWeight: 600, cursor: 'pointer' }}
                                     >
                                         Retry
                                     </button>
@@ -906,7 +906,7 @@ export default function AdminUsersPage() {
                                                         onChange={e => setSuspendReason(e.target.value)}
                                                         style={{
                                                             width: '100%', padding: '8px 12px', background: 'var(--color-bg-secondary)',
-                                                            border: '1px solid var(--color-border)', borderRadius: 4, color: '#fff', fontSize: 13, marginBottom: 10
+                                                            border: '1px solid var(--color-border)', borderRadius: 4, color: 'var(--color-text-primary)', fontSize: 13, marginBottom: 10
                                                         }}
                                                     />
                                                     <div style={{ display: 'flex', gap: 8 }}>
@@ -941,7 +941,7 @@ export default function AdminUsersPage() {
                                                                 {a.full_name} ({a.phone})
                                                             </div>
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                                                {'is_default' in a && a.is_default && <span style={{ fontSize: 10, background: 'var(--color-accent)', color: '#000', padding: '2px 6px', borderRadius: 3, fontWeight: 700 }}>DEFAULT</span>}
+                                                                {'is_default' in a && a.is_default && <span style={{ fontSize: 10, background: 'var(--color-accent)', color: 'var(--color-accent-contrast)', padding: '2px 6px', borderRadius: 3, fontWeight: 700 }}>DEFAULT</span>}
                                                             </div>
                                                         </div>
                                                         <div style={{ color: 'var(--color-text-secondary)' }}>{a.address_line_1} {a.address_line_2 || ''}</div>
@@ -963,8 +963,8 @@ export default function AdminUsersPage() {
                                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                                                             <div style={{ fontWeight: 700, fontFamily: 'monospace', color: 'var(--color-accent)' }}>{o.order_number}</div>
                                                             <div style={{ display: 'flex', gap: 8 }}>
-                                                                <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: 'rgba(255,255,255,0.08)' }}>{o.status}</span>
-                                                                <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: o.payment_status === 'paid' ? 'rgba(34,197,94,0.1)' : 'rgba(245,197,24,0.1)', color: o.payment_status === 'paid' ? '#22c55e' : '#f5c518' }}>
+                                                                <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: 'var(--color-subtle-bg)', border: '1px solid var(--color-subtle-border)', color: 'var(--color-text-secondary)' }}>{o.status}</span>
+                                                                <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: o.payment_status === 'paid' ? 'var(--color-success-bg)' : 'var(--color-badge-gold-bg)', color: o.payment_status === 'paid' ? 'var(--color-success-text)' : 'var(--color-badge-gold-text)' }}>
                                                                     {o.payment_status}
                                                                 </span>
                                                             </div>
@@ -988,8 +988,8 @@ export default function AdminUsersPage() {
                                                 modalDataUser.reviews.map(r => (
                                                     <div key={r.id} style={{ background: 'var(--color-bg-tertiary)', padding: 14, borderRadius: 'var(--radius-md)', fontSize: 13 }}>
                                                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
-                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: '#f5c518' }}>
-                                                                <Star size={14} fill="#f5c518" /> {r.rating} / 5
+                                                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--color-warning-text)' }}>
+                                                                <Star size={14} fill="currentColor" /> {r.rating} / 5
                                                             </div>
                                                             <span style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: r.status === 'active' ? 'rgba(34,197,94,0.1)' : 'rgba(239,68,68,0.1)', color: r.status === 'active' ? '#22c55e' : '#ef4444' }}>
                                                                 {r.status}
@@ -1128,7 +1128,7 @@ export default function AdminUsersPage() {
                         <div style={{
                             padding: '16px 24px', borderTop: '1px solid var(--color-border)',
                             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                            background: 'rgba(255,255,255,0.02)'
+                            background: 'var(--color-subtle-bg)'
                         }}>
                             <div style={{ display: 'flex', gap: 8 }}>
                                 <button
@@ -1219,7 +1219,7 @@ const statusSuspendedBadge: React.CSSProperties = {
 const actionButtonStyle: React.CSSProperties = {
     padding: '6px 12px',
     borderRadius: 'var(--radius-sm)',
-    background: 'rgba(255,255,255,0.05)',
+    background: 'var(--color-subtle-bg)',
     border: '1px solid var(--color-border)',
     color: 'var(--color-text-primary)',
     fontSize: 12,

@@ -54,7 +54,7 @@ export default function OrderAlertsBell() {
                     background: open ? 'var(--color-bg-tertiary, #1f1f23)' : 'transparent',
                     border: '1px solid var(--color-border, #27272a)',
                     borderRadius: 'var(--radius-md, 8px)',
-                    color: unreadCount > 0 ? '#f5c518' : 'var(--color-text-secondary, #a1a1aa)',
+                    color: unreadCount > 0 ? 'var(--color-badge-gold-text)' : 'var(--color-text-secondary, #a1a1aa)',
                     width: 36,
                     height: 36,
                     display: 'flex',
@@ -222,9 +222,9 @@ export default function OrderAlertsBell() {
                                             alignItems: 'flex-start',
                                             gap: 10,
                                             padding: '10px 14px',
-                                            borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
+                                            borderBottom: '1px solid var(--color-subtle-border)',
                                             textDecoration: 'none',
-                                            background: ev.read ? 'transparent' : 'rgba(245, 197, 24, 0.04)',
+                                            background: ev.read ? 'transparent' : 'var(--color-badge-gold-bg)',
                                             transition: 'background 0.15s ease',
                                         }}
                                     >
@@ -258,7 +258,7 @@ export default function OrderAlertsBell() {
                                             <div style={{ fontSize: 11, color: 'var(--color-text-secondary, #d4d4d8)', marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                                 {isNew ? (
                                                     <>
-                                                        New order from <strong style={{ color: '#ffffff' }}>{ev.customerName}</strong> ({ev.total ? `৳${ev.total.toLocaleString()}` : ''})
+                                                        New order from <strong style={{ color: 'var(--color-text-primary)' }}>{ev.customerName}</strong> ({ev.total ? `৳${ev.total.toLocaleString()}` : ''})
                                                     </>
                                                 ) : (
                                                     <>

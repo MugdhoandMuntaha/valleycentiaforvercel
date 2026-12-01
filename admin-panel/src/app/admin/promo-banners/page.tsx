@@ -607,7 +607,7 @@ export default function AdminPromoBannersPage() {
                                             width: '100%',
                                             padding: '10px 16px',
                                             background: 'var(--color-accent)',
-                                            color: '#ffffff',
+                                            color: 'var(--color-accent-contrast)',
                                             border: 'none',
                                             borderRadius: 8,
                                             fontSize: 13,
@@ -1196,7 +1196,7 @@ export default function AdminPromoBannersPage() {
                                 style={{
                                     padding: '9px 22px',
                                     background: 'var(--color-accent)',
-                                    color: '#ffffff',
+                                    color: 'var(--color-accent-contrast)',
                                     border: 'none',
                                     borderRadius: 8,
                                     fontSize: 13,

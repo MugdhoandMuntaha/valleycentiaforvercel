@@ -193,8 +193,8 @@ export default function AdminBrandsPage() {
             {loadError && (
                 <div style={{
                     padding: '12px 16px', marginBottom: 16, borderRadius: 8,
-                    background: 'rgba(239, 68, 68, 0.12)', border: '1px solid rgba(239, 68, 68, 0.35)',
-                    color: '#fca5a5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+                    background: 'var(--color-danger-bg)', border: '1px solid rgba(239, 68, 68, 0.35)',
+                    color: 'var(--color-danger-text)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
                     fontSize: 13,
                 }}>
                     <span>{loadError}</span>
@@ -203,7 +203,7 @@ export default function AdminBrandsPage() {
                         onClick={() => void loadBrands()}
                         style={{
                             padding: '5px 12px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.4)',
-                            background: 'transparent', color: '#fecaca', cursor: 'pointer', fontSize: 12, fontWeight: 600,
+                            background: 'transparent', color: 'var(--color-danger-text)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
                         }}
                     >
                         Retry

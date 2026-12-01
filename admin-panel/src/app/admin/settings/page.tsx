@@ -457,7 +457,7 @@ export default function AdminSettingsPage() {
                                         display: 'flex', alignItems: 'center', gap: 6,
                                         padding: '8px 18px',
                                         background: isSaved ? '#16a34a' : changed ? 'var(--color-accent)' : 'var(--color-border)',
-                                        color: isSaved ? '#fff' : changed ? '#0a0a0b' : 'var(--color-text-muted)',
+                                        color: isSaved ? '#fff' : changed ? 'var(--color-accent-contrast)' : 'var(--color-text-muted)',
                                         border: 'none', borderRadius: 8,
                                         fontSize: 12, fontWeight: 700,
                                         cursor: changed ? 'pointer' : 'default',

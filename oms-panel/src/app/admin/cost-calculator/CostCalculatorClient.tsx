@@ -974,9 +974,9 @@ export default function CostCalculatorClient({ initialData, initialParams }: Cos
                         marginBottom: 12,
                         padding: '10px 14px',
                         borderRadius: 8,
-                        background: 'rgba(245, 158, 11, 0.1)',
+                        background: 'var(--color-warning-bg)',
                         border: '1px solid rgba(245, 158, 11, 0.35)',
-                        color: '#fbbf24',
+                        color: 'var(--color-warning-text)',
                         fontSize: 12,
                         display: 'flex',
                         alignItems: 'center',
@@ -1146,7 +1146,7 @@ export default function CostCalculatorClient({ initialData, initialParams }: Cos
                                 </thead>
                                 <tbody>
                                     {liveCalculation.perPoint.map((pt) => (
-                                        <tr key={pt.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                                        <tr key={pt.id} style={{ borderBottom: '1px solid var(--color-subtle-border)' }}>
                                             <td style={{ padding: '6px 8px', fontWeight: 600, color: 'var(--color-text-primary)' }}>{pt.name}</td>
                                             <td style={{ padding: '6px 8px', textAlign: 'right' }}>{pt.dispatches}</td>
                                             <td style={{ padding: '6px 8px', textAlign: 'right' }}>{pt.sharePercent.toFixed(2)}%</td>

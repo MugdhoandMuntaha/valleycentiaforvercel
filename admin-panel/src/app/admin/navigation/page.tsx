@@ -780,7 +780,7 @@ export default function AdminNavigationPage() {
                                             display: 'flex', alignItems: 'center', gap: 6,
                                         }}>
                                             <Tag size={12} />
-                                            Auto-filled: <strong>{form.label}</strong> → <code style={{ background: 'rgba(255,255,255,0.06)', padding: '1px 6px', borderRadius: 3 }}>{form.href}</code>
+                                            Auto-filled: <strong>{form.label}</strong> → <code style={{ background: 'var(--color-subtle-bg)', padding: '1px 6px', borderRadius: 3 }}>{form.href}</code>
                                         </div>
                                     )}
                                 </div>
