@@ -150,6 +150,13 @@ describe('Admin Panel Security & Bug Fix Regression Contracts', () => {
         assert.match(adminQueries, /isValidMongoId/);
         assert.match(adminQueries, /isSafeNavHref/);
         assert.match(adminQueries, /toLowerCase\(\)\s*===\s*'suspended'/);
+        assert.match(adminQueries, /toSafeIsoString/);
+        const settingsFnSlice = adminQueries.slice(
+            adminQueries.indexOf('export async function getAdminSiteSettings'),
+            adminQueries.indexOf('export async function getAdminNavigationEnabled')
+        );
+        assert.match(settingsFnSlice, /toSafeIsoString/);
+        assert.doesNotMatch(settingsFnSlice, /s\.updatedAt\.toISOString\(\)/);
         assert.doesNotMatch(adminQueries, /_id:\s*isValidMongoId\(guestIdOrPhone\) \? guestIdOrPhone : null/);
 
         assert.match(productForm, /setIsDirty\(false\)/);

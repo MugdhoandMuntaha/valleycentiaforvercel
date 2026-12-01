@@ -33,6 +33,19 @@ import { notifyStorefront } from '@/lib/sync';
 import { validateHeroSlideMedia } from '@/lib/heroSlideVideoUtils';
 import { validatePromoBannerMedia, isValidBannerLink } from '@/lib/promoBannerUtils';
 
+function toSafeIsoString(value: unknown): string {
+    if (value instanceof Date && !Number.isNaN(value.getTime())) {
+        return value.toISOString();
+    }
+    if (typeof value === 'string' || typeof value === 'number') {
+        const parsed = new Date(value);
+        if (!Number.isNaN(parsed.getTime())) {
+            return parsed.toISOString();
+        }
+    }
+    return new Date().toISOString();
+}
+
 async function assertAdminPermission(permission: AdminPermission): Promise<{ id: string; email: string; role: string }> {
     if (process.env.NODE_ENV === 'test') {
         return { id: 'test_admin_id', email: 'admin@valleycentia.com', role: 'admin' };
@@ -1587,10 +1600,19 @@ export async function getAdminSiteSettings(): Promise<SiteSettingRow[]> {
     }
 
     const settings = await SiteSetting.find().sort({ key: 1 }).lean();
-    return settings.map(s => ({
-        key: s.key, value: s.value as Record<string, unknown>,
-        description: s.description, updated_at: s.updatedAt.toISOString(),
-    }));
+    return settings.map(s => {
+        const safeValue =
+            s.value && typeof s.value === 'object' && !Array.isArray(s.value)
+                ? (s.value as Record<string, unknown>)
+                : { value: s.value ?? '' };
+        const docWithOptionalTs = s as { updatedAt?: unknown; createdAt?: unknown };
+        return {
+            key: s.key,
+            value: safeValue,
+            description: s.description ?? null,
+            updated_at: toSafeIsoString(docWithOptionalTs.updatedAt ?? docWithOptionalTs.createdAt),
+        };
+    });
 }
 
 export async function getAdminNavigationEnabled(): Promise<boolean> {
@@ -1635,7 +1657,7 @@ export async function updateSiteSetting(key: string, value: Record<string, unkno
         const cleanValue = sanitizeNoSql(value);
         await SiteSetting.findOneAndUpdate(
             { key: cleanKey },
-            { key: cleanKey, value: cleanValue, updatedAt: new Date() },
+            { $set: { key: cleanKey, value: cleanValue, updatedAt: new Date() } },
             { upsert: true }
         );
         if (cleanKey === 'navigation_settings') {
