@@ -9,7 +9,6 @@ import {
     ImageIcon, FileText, Loader2, Check, Copy, Truck,
 } from 'lucide-react';
 
-import OrderRewardsBox from '@/components/account/OrderRewardsBox';
 import { useAuth } from '@/lib/AuthContext';
 
 interface CODOrderData {
@@ -728,15 +727,6 @@ export default function CODConfirmedPage() {
                             </div>
                         </div>
 
-                        {/* Rewards Earned Box */}
-                        <div className="cod-rewards-wrap">
-                            <OrderRewardsBox
-                                eligibleAmount={Math.max(0, (order.subtotal || 0) - (order.promoDiscount || 0))}
-                                isDelivered={false}
-                                previewMember={typeof window !== 'undefined' && window.location.search.includes('preview=1')}
-                            />
-                        </div>
-
                         {/* Navigation & Tracking Actions Card */}
                         <div
                             style={{
@@ -856,13 +846,6 @@ export default function CODConfirmedPage() {
                     display: flex;
                     flex-direction: column;
                     gap: 16px;
-                }
-                .cod-rewards-wrap .order-rewards-box {
-                    margin-top: 0 !important;
-                    margin-bottom: 0 !important;
-                    border: 1px solid #EAE7DF !important;
-                    border-radius: 16px !important;
-                    box-shadow: 0 4px 20px rgba(20, 20, 22, 0.03);
                 }
                 @media (max-width: 940px) {
                     .cod-confirmed-workspace {
