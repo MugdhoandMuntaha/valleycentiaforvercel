@@ -636,94 +636,104 @@ export default function CODConfirmedPage() {
                                 Save Your Invoice
                             </h2>
 
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                                {/* Primary PDF Export */}
+                            <div
+                                style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                                    gap: 8,
+                                }}
+                            >
+                                {/* PDF */}
                                 <button
                                     type="button"
                                     onClick={handleDownloadPDF}
                                     disabled={downloading !== null}
+                                    aria-label="Download PDF"
                                     style={{
-                                        width: '100%',
                                         display: 'inline-flex',
                                         alignItems: 'center',
                                         justifyContent: 'center',
-                                        gap: 8,
-                                        padding: '13px 18px',
+                                        gap: 6,
+                                        padding: '11px 10px',
                                         background: '#141416',
                                         color: '#ffffff',
-                                        borderRadius: 12,
-                                        fontSize: 13.5,
+                                        borderRadius: 11,
+                                        fontSize: 13,
                                         fontWeight: 700,
                                         border: '1px solid #141416',
                                         cursor: downloading ? 'wait' : 'pointer',
                                         fontFamily: "'Inter', sans-serif",
+                                        whiteSpace: 'nowrap',
                                         transition: 'opacity 0.15s ease',
                                         opacity: downloading !== null && downloading !== 'pdf' ? 0.55 : 1,
                                     }}
                                 >
                                     {downloading === 'pdf' ? (
-                                        <><Loader2 size={15} style={{ animation: 'spin 0.9s linear infinite' }} /> Generating PDF...</>
+                                        <><Loader2 size={14} style={{ animation: 'spin 0.9s linear infinite', flexShrink: 0 }} /> PDF</>
                                     ) : (
-                                        <><FileText size={15} /> Download PDF</>
+                                        <><FileText size={14} style={{ flexShrink: 0 }} /> PDF</>
                                     )}
                                 </button>
 
-                                {/* Secondary PNG + Print Row */}
-                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                                    <button
-                                        type="button"
-                                        onClick={handleDownloadPNG}
-                                        disabled={downloading !== null}
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: 6,
-                                            padding: '11px 12px',
-                                            background: '#F7F6F2',
-                                            color: '#141416',
-                                            borderRadius: 12,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            border: '1px solid #E5E1D8',
-                                            cursor: downloading ? 'wait' : 'pointer',
-                                            fontFamily: "'Inter', sans-serif",
-                                            transition: 'background 0.15s ease',
-                                            opacity: downloading !== null && downloading !== 'png' ? 0.55 : 1,
-                                        }}
-                                    >
-                                        {downloading === 'png' ? (
-                                            <><Loader2 size={14} style={{ animation: 'spin 0.9s linear infinite' }} /> Exporting...</>
-                                        ) : (
-                                            <><ImageIcon size={14} /> Save PNG</>
-                                        )}
-                                    </button>
+                                {/* Image */}
+                                <button
+                                    type="button"
+                                    onClick={handleDownloadPNG}
+                                    disabled={downloading !== null}
+                                    aria-label="Download PNG image"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: 6,
+                                        padding: '11px 10px',
+                                        background: '#F7F6F2',
+                                        color: '#141416',
+                                        borderRadius: 11,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        border: '1px solid #E5E1D8',
+                                        cursor: downloading ? 'wait' : 'pointer',
+                                        fontFamily: "'Inter', sans-serif",
+                                        whiteSpace: 'nowrap',
+                                        transition: 'background 0.15s ease',
+                                        opacity: downloading !== null && downloading !== 'png' ? 0.55 : 1,
+                                    }}
+                                >
+                                    {downloading === 'png' ? (
+                                        <><Loader2 size={14} style={{ animation: 'spin 0.9s linear infinite', flexShrink: 0 }} /> Image</>
+                                    ) : (
+                                        <><ImageIcon size={14} style={{ flexShrink: 0 }} /> Image</>
+                                    )}
+                                </button>
 
-                                    <button
-                                        type="button"
-                                        onClick={() => window.print()}
-                                        disabled={downloading !== null}
-                                        style={{
-                                            display: 'inline-flex',
-                                            alignItems: 'center',
-                                            justifyContent: 'center',
-                                            gap: 6,
-                                            padding: '11px 12px',
-                                            background: '#ffffff',
-                                            color: '#141416',
-                                            borderRadius: 12,
-                                            fontSize: 12.5,
-                                            fontWeight: 600,
-                                            border: '1px solid #E5E1D8',
-                                            cursor: 'pointer',
-                                            fontFamily: "'Inter', sans-serif",
-                                            transition: 'background 0.15s ease',
-                                            opacity: downloading !== null ? 0.55 : 1,
-                                        }}
-                                    >
-                                        <Printer size={14} /> Print
-                                    </button>
-                                </div>
+                                {/* Print */}
+                                <button
+                                    type="button"
+                                    onClick={() => window.print()}
+                                    disabled={downloading !== null}
+                                    aria-label="Print invoice"
+                                    style={{
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        gap: 6,
+                                        padding: '11px 10px',
+                                        background: '#ffffff',
+                                        color: '#141416',
+                                        borderRadius: 11,
+                                        fontSize: 13,
+                                        fontWeight: 600,
+                                        border: '1px solid #E5E1D8',
+                                        cursor: 'pointer',
+                                        fontFamily: "'Inter', sans-serif",
+                                        whiteSpace: 'nowrap',
+                                        transition: 'background 0.15s ease',
+                                        opacity: downloading !== null ? 0.55 : 1,
+                                    }}
+                                >
+                                    <Printer size={14} style={{ flexShrink: 0 }} /> Print
+                                </button>
                             </div>
                         </div>
 

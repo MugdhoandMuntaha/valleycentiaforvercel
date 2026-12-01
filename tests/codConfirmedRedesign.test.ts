@@ -31,6 +31,10 @@ describe('COD Confirmation Page Redesign (No Black Banner / Invoice Preserved / 
         assert.ok(src.includes('cod-confirmed-rail'));
         assert.ok(src.includes('handleCopyOrderNumber'));
         assert.equal(src.includes('OrderRewardsBox'), false);
+        assert.ok(src.includes("gridTemplateColumns: 'repeat(3, minmax(0, 1fr))'"));
+        assert.ok(src.includes('> PDF<') || src.includes('/> PDF</>'));
+        assert.ok(src.includes('/> Image</>'));
+        assert.ok(src.includes('/> Print'));
         assert.ok(src.includes('/track?order='));
         assert.ok(src.includes('prefers-reduced-motion: reduce'));
     });
