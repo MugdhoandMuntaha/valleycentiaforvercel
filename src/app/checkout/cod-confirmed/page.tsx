@@ -278,24 +278,37 @@ export default function CODConfirmedPage() {
                             initial={{ scale: 0.85, opacity: 0 }}
                             animate={{ scale: 1, opacity: 1 }}
                             transition={{ type: 'spring', stiffness: 220, delay: 0.08 }}
+                            aria-label="Order Confirmed"
                             style={{
-                                width: 68,
-                                height: 68,
-                                borderRadius: 16,
-                                background: 'rgba(22, 163, 74, 0.07)',
-                                border: '1px solid rgba(22, 163, 74, 0.16)',
+                                width: 64,
+                                height: 64,
+                                borderRadius: '50%',
+                                background: '#14532d',
+                                boxShadow: '0 0 0 6px rgba(20, 83, 45, 0.08)',
                                 display: 'flex',
                                 alignItems: 'center',
                                 justifyContent: 'center',
                                 flexShrink: 0,
-                                overflow: 'hidden',
                             }}
                         >
-                            <iframe
-                                src="https://lottie.host/embed/8d6dda2a-e2db-452d-88e6-0df48bbb7935/YFAPQBpKNg.lottie"
-                                style={{ border: 'none', width: 64, height: 64, pointerEvents: 'none' }}
-                                title="Order Confirmed"
-                            />
+                            <motion.svg
+                                width="32"
+                                height="32"
+                                viewBox="0 0 32 32"
+                                fill="none"
+                                aria-hidden="true"
+                            >
+                                <motion.path
+                                    d="M7.5 16.5L13.2 22.2L24.5 10.5"
+                                    stroke="#ffffff"
+                                    strokeWidth="3.2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    initial={{ pathLength: 0 }}
+                                    animate={{ pathLength: 1 }}
+                                    transition={{ duration: 0.45, delay: 0.18, ease: 'easeOut' }}
+                                />
+                            </motion.svg>
                         </motion.div>
 
                         <div style={{ minWidth: 0 }}>

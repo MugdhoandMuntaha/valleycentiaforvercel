@@ -36,6 +36,8 @@ describe('COD Confirmation Page Redesign (No Black Banner / Invoice Preserved / 
         assert.ok(src.includes('/> Image</>'));
         assert.ok(src.includes('/> Print'));
         assert.ok(src.includes('/track?order='));
+        assert.equal(src.includes('lottie.host'), false);
+        assert.ok(src.includes('pathLength: 1'));
         assert.ok(src.includes('prefers-reduced-motion: reduce'));
     });
 });
