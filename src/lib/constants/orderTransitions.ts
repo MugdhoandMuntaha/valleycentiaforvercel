@@ -3,7 +3,7 @@
  * Defines the strict, permitted lifecycle status transitions for orders.
  */
 export const VALID_ORDER_TRANSITIONS: Record<string, string[]> = {
-    pending: ['confirmed', 'cancelled', 'failed'],
+    pending: ['confirmed', 'processing', 'cancelled', 'failed'],
     confirmed: ['processing', 'cancelled'],
     processing: ['shipped', 'cancelled'],
     shipped: ['in_transit', 'delivered', 'returned'],

@@ -41,8 +41,15 @@ describe('Default Pending Order Status & OMS Team Workflow', () => {
         );
     });
 
-    it('OMS state machine requires Pending -> Confirmed/Hold/Scheduled/Cancelled before courier shipping', () => {
-        assert.deepEqual(VALID_ORDER_TRANSITIONS['pending'], ['confirmed', 'on_hold', 'scheduled', 'cancelled']);
+    it('OMS state machine allows Pending -> Confirmed/Processing/Hold/Scheduled/Cancelled before courier shipping', () => {
+        assert.deepEqual(VALID_ORDER_TRANSITIONS['pending'], [
+            'confirmed',
+            'processing',
+            'on_hold',
+            'scheduled',
+            'cancelled',
+        ]);
+        assert.equal(VALID_ORDER_TRANSITIONS['pending']?.includes('processing'), true);
         assert.equal(VALID_ORDER_TRANSITIONS['pending']?.includes('shipped'), false);
     });
 
@@ -67,6 +74,7 @@ describe('Default Pending Order Status & OMS Team Workflow', () => {
         const clientContent = fs.readFileSync(clientPath, 'utf8');
         assert.ok(clientContent.includes('handleInlineStatusChange'), 'Orders table must support inline status transitions');
         assert.ok(clientContent.includes("handleInlineStatusChange(order, 'confirmed')"), 'Pending rows must expose 1-click Confirm action');
+        assert.ok(clientContent.includes("handleInlineStatusChange(order, 'processing')"), 'Pending rows must expose direct 1-click Process action');
         assert.ok(clientContent.includes('Pending review'), 'Pending rows must display Pending review instead of direct courier booking');
 
         const detailPath = path.join(process.cwd(), 'oms-panel/src/app/admin/orders/[id]/page.tsx');

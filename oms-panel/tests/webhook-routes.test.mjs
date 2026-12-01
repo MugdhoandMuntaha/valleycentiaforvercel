@@ -4,7 +4,7 @@ import crypto from 'crypto';
 
 import { pathaoAdapter } from '../src/lib/couriers/pathao.ts';
 import { steadfastAdapter } from '../src/lib/couriers/steadfast.ts';
-import { VALID_ORDER_TRANSITIONS } from '../src/lib/constants/orderTransitions.ts';
+import { VALID_ORDER_TRANSITIONS, canTransitionOrder } from '../src/lib/constants/orderTransitions.ts';
 
 test('Webhook Authentication & Fixture Integration Tests', async (t) => {
     // Setup test secrets in process.env
@@ -100,9 +100,14 @@ test('Webhook Authentication & Fixture Integration Tests', async (t) => {
         const shippedAllowed = VALID_ORDER_TRANSITIONS['shipped'] || [];
         assert.ok(shippedAllowed.includes('delivered'), 'shipped -> delivered should be allowed');
 
-        // Invalid transition: pending -> delivered (must go through confirmed/shipped first)
+        // Valid direct transition: pending -> processing
         const pendingAllowed = VALID_ORDER_TRANSITIONS['pending'] || [];
+        assert.ok(pendingAllowed.includes('processing'), 'pending -> processing should be allowed directly');
+        assert.equal(canTransitionOrder('pending', 'processing'), true);
+
+        // Invalid transition: pending -> delivered (must go through confirmed/processing/shipped first)
         assert.ok(!pendingAllowed.includes('delivered'), 'pending -> delivered should NOT be allowed directly');
+        assert.equal(canTransitionOrder('pending', 'delivered'), false);
     });
 
     await t.test('Rejects malformed JSON body gracefully', () => {

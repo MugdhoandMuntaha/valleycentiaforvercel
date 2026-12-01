@@ -1765,23 +1765,42 @@ export default function OrdersCommandCenterClient({
                                                         </button>
                                                     </>
                                                 ) : order.status === 'pending' ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => handleInlineStatusChange(order, 'confirmed')}
-                                                        disabled={updatingRowId === order.id}
-                                                        title="Confirm Pending Order"
-                                                        style={{
-                                                            ...actionIconButtonStyle,
-                                                            color: '#3b82f6',
-                                                            background: 'rgba(59, 130, 246, 0.14)',
-                                                        }}
-                                                    >
-                                                        {updatingRowId === order.id ? (
-                                                            <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} />
-                                                        ) : (
-                                                            <CheckCircle2 size={13} />
-                                                        )}
-                                                    </button>
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleInlineStatusChange(order, 'confirmed')}
+                                                            disabled={updatingRowId === order.id}
+                                                            title="Confirm Pending Order"
+                                                            style={{
+                                                                ...actionIconButtonStyle,
+                                                                color: '#3b82f6',
+                                                                background: 'rgba(59, 130, 246, 0.14)',
+                                                            }}
+                                                        >
+                                                            {updatingRowId === order.id ? (
+                                                                <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                                                            ) : (
+                                                                <CheckCircle2 size={13} />
+                                                            )}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleInlineStatusChange(order, 'processing')}
+                                                            disabled={updatingRowId === order.id}
+                                                            title="Set Order Directly to Processing"
+                                                            style={{
+                                                                ...actionIconButtonStyle,
+                                                                color: '#14b8a6',
+                                                                background: 'rgba(20, 184, 166, 0.14)',
+                                                            }}
+                                                        >
+                                                            {updatingRowId === order.id ? (
+                                                                <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                                                            ) : (
+                                                                <RefreshCw size={13} />
+                                                            )}
+                                                        </button>
+                                                    </>
                                                 ) : null}
 
                                                 {/* Delete Soft */}
@@ -1982,23 +2001,43 @@ export default function OrdersCommandCenterClient({
                                                         ))}
                                                     </select>
                                                     {order.status === 'pending' && (
-                                                        <button
-                                                            type="button"
-                                                            disabled={updatingRowId === order.id}
-                                                            onClick={() => handleInlineStatusChange(order, 'confirmed')}
-                                                            style={{
-                                                                padding: '2px 7px',
-                                                                borderRadius: 'var(--radius-full)',
-                                                                fontSize: 10,
-                                                                fontWeight: 700,
-                                                                background: 'rgba(59, 130, 246, 0.16)',
-                                                                color: '#3b82f6',
-                                                                border: '1px solid rgba(59, 130, 246, 0.35)',
-                                                                cursor: updatingRowId === order.id ? 'wait' : 'pointer',
-                                                            }}
-                                                        >
-                                                            ✓ Confirm
-                                                        </button>
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                disabled={updatingRowId === order.id}
+                                                                onClick={() => handleInlineStatusChange(order, 'confirmed')}
+                                                                style={{
+                                                                    padding: '2px 7px',
+                                                                    borderRadius: 'var(--radius-full)',
+                                                                    fontSize: 10,
+                                                                    fontWeight: 700,
+                                                                    background: 'rgba(59, 130, 246, 0.16)',
+                                                                    color: '#3b82f6',
+                                                                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                                                                    cursor: updatingRowId === order.id ? 'wait' : 'pointer',
+                                                                }}
+                                                            >
+                                                                ✓ Confirm
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                disabled={updatingRowId === order.id}
+                                                                onClick={() => handleInlineStatusChange(order, 'processing')}
+                                                                title="Move directly from Pending to Processing"
+                                                                style={{
+                                                                    padding: '2px 7px',
+                                                                    borderRadius: 'var(--radius-full)',
+                                                                    fontSize: 10,
+                                                                    fontWeight: 700,
+                                                                    background: 'rgba(20, 184, 166, 0.16)',
+                                                                    color: '#14b8a6',
+                                                                    border: '1px solid rgba(20, 184, 166, 0.35)',
+                                                                    cursor: updatingRowId === order.id ? 'wait' : 'pointer',
+                                                                }}
+                                                            >
+                                                                ⚙ Process
+                                                            </button>
+                                                        </>
                                                     )}
                                                 </div>
 

@@ -1,6 +1,6 @@
 export const VALID_ORDER_TRANSITIONS: Record<string, string[]> = {
     incomplete: ['pending', 'cancelled'],
-    pending: ['confirmed', 'on_hold', 'scheduled', 'cancelled'],
+    pending: ['confirmed', 'processing', 'on_hold', 'scheduled', 'cancelled'],
     confirmed: ['processing', 'on_hold', 'scheduled', 'cancelled'],
     on_hold: ['pending', 'confirmed', 'cancelled'],
     scheduled: ['pending', 'confirmed', 'cancelled'],

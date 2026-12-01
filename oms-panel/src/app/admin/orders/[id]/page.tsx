@@ -778,6 +778,23 @@ export default function AdminOrderDetailPage({ params }: { params: Promise<{ id:
                                         Confirm Order to Enable Dispatch
                                     </button>
                                 )}
+                                {(VALID_ORDER_TRANSITIONS[order.status] || []).includes('processing') && (
+                                    <button
+                                        type="button"
+                                        disabled={updatingStatus}
+                                        onClick={() => handleQuickStatusAction('processing')}
+                                        style={{
+                                            ...submitButtonStyle,
+                                            marginTop: 0,
+                                            background: 'rgba(20, 184, 166, 0.14)',
+                                            color: '#14b8a6',
+                                            border: '1px solid rgba(20, 184, 166, 0.4)',
+                                        }}
+                                    >
+                                        {updatingStatus ? <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} /> : <RefreshCw size={13} />}
+                                        Start Processing
+                                    </button>
+                                )}
                             </div>
                         ) : (
                             <form onSubmit={handleBookCourier} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
