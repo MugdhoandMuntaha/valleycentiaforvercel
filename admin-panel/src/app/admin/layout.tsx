@@ -55,7 +55,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             if (!user) {
                 window.location.href = loginRedirectUrl;
             } else if (role !== 'admin' && role !== 'superadmin') {
-                window.location.href = (process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000') + '/?error=unauthorized';
+                const storeBase = process.env.NEXT_PUBLIC_BASE_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://valleycentia.vercel.app');
+                window.location.href = storeBase + '/?error=unauthorized';
             } else if (checking) {
                 setChecking(false);
             }
@@ -73,9 +74,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         return () => clearTimeout(timer);
     }, [user, role, loading, checking, loginRedirectUrl]);
 
+    const storeUrl = process.env.NEXT_PUBLIC_BASE_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://valleycentia.vercel.app');
+    const omsUrl = process.env.NEXT_PUBLIC_OMS_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:3002/admin' : 'https://oms-valleycentia.vercel.app/admin');
+
     const handleSignOut = async () => {
         await signOut();
-        window.location.href = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000';
+        window.location.href = storeUrl;
     };
 
     // Show loading state while checking auth
@@ -296,7 +300,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
                     {/* OMS Panel */}
                     <a
-                        href={process.env.NEXT_PUBLIC_OMS_URL || 'http://localhost:3002/admin'}
+                        href={omsUrl}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -316,7 +320,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
                     {/* Back to Store */}
                     <a
-                        href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}
+                        href={storeUrl}
                         style={{
                             display: 'flex',
                             alignItems: 'center',
@@ -418,7 +422,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             Admin
                         </span>
                         <a
-                            href={process.env.NEXT_PUBLIC_OMS_URL || 'http://localhost:3002/admin'}
+                            href={omsUrl}
                             style={{
                                 fontSize: 13,
                                 color: 'var(--color-accent)',
@@ -433,7 +437,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                             OMS
                         </a>
                         <a
-                            href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'}
+                            href={storeUrl}
                             style={{
                                 fontSize: 13,
                                 color: 'var(--color-text-muted)',

@@ -73,7 +73,7 @@ function AuthPageContent() {
                 }}
             >
                 {/* Back Link */}
-                <a href={process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'} style={{
+                <a href={process.env.NEXT_PUBLIC_BASE_URL || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://valleycentia.vercel.app')} style={{
                     display: 'inline-flex', alignItems: 'center', gap: '6px',
                     color: '#888', fontSize: '13px', fontWeight: 500, textDecoration: 'none',
                     marginBottom: '28px', transition: 'color 0.2s',

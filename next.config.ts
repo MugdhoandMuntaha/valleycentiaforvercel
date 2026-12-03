@@ -137,7 +137,21 @@ const nextConfig: NextConfig = {
     ];
   },
   async redirects() {
-    const redirectsList = [
+    const adminBase = (process.env.NEXT_PUBLIC_ADMIN_URL || (
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:3001/admin'
+        : 'https://admin-valleycentia.vercel.app/admin'
+    )).replace(/\/+$/, '');
+    const adminOrigin = adminBase.replace(/\/admin$/, '');
+
+    const omsBase = (process.env.NEXT_PUBLIC_OMS_URL || (
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:3002/admin'
+        : 'https://oms-valleycentia.vercel.app/admin'
+    )).replace(/\/+$/, '');
+    const omsOrigin = omsBase.replace(/\/admin$/, '');
+
+    return [
       {
         source: '/signin',
         destination: '/auth/sign-in',
@@ -148,38 +162,128 @@ const nextConfig: NextConfig = {
         destination: '/auth/sign-up',
         permanent: false,
       },
+      {
+        source: '/oms',
+        destination: omsBase,
+        permanent: false,
+      },
+      {
+        source: '/oms/:path*',
+        destination: `${omsOrigin}/admin/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/orders',
+        destination: `${omsOrigin}/admin/orders`,
+        permanent: false,
+      },
+      {
+        source: '/admin/orders/:path*',
+        destination: `${omsOrigin}/admin/orders/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/social-orders',
+        destination: `${omsOrigin}/admin/social-orders`,
+        permanent: false,
+      },
+      {
+        source: '/admin/social-orders/:path*',
+        destination: `${omsOrigin}/admin/social-orders/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/couriers',
+        destination: `${omsOrigin}/admin/couriers`,
+        permanent: false,
+      },
+      {
+        source: '/admin/couriers/:path*',
+        destination: `${omsOrigin}/admin/couriers/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/cost-calculator',
+        destination: `${omsOrigin}/admin/cost-calculator`,
+        permanent: false,
+      },
+      {
+        source: '/admin/cost-calculator/:path*',
+        destination: `${omsOrigin}/admin/cost-calculator/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/analytics',
+        destination: `${omsOrigin}/admin/analytics`,
+        permanent: false,
+      },
+      {
+        source: '/admin/analytics/:path*',
+        destination: `${omsOrigin}/admin/analytics/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/incomplete',
+        destination: `${omsOrigin}/admin/incomplete`,
+        permanent: false,
+      },
+      {
+        source: '/admin/incomplete/:path*',
+        destination: `${omsOrigin}/admin/incomplete/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/guard',
+        destination: `${omsOrigin}/admin/guard`,
+        permanent: false,
+      },
+      {
+        source: '/admin/guard/:path*',
+        destination: `${omsOrigin}/admin/guard/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin/settings/notifications',
+        destination: `${omsOrigin}/admin/settings/notifications`,
+        permanent: false,
+      },
+      {
+        source: '/admin/settings/notifications/:path*',
+        destination: `${omsOrigin}/admin/settings/notifications/:path*`,
+        permanent: false,
+      },
+      {
+        source: '/admin',
+        destination: adminBase,
+        permanent: false,
+      },
+      {
+        source: '/admin/:path*',
+        destination: `${adminOrigin}/admin/:path*`,
+        permanent: false,
+      },
     ];
-    if (process.env.NODE_ENV === 'development') {
-      redirectsList.push(
-        {
-          source: '/admin/:path*',
-          destination: 'http://localhost:3001/admin/:path*',
-          permanent: false,
-        },
-        {
-          source: '/admin',
-          destination: 'http://localhost:3001/admin',
-          permanent: false,
-        },
-        {
-          source: '/oms/:path*',
-          destination: 'http://localhost:3002/admin/:path*',
-          permanent: false,
-        },
-        {
-          source: '/oms',
-          destination: 'http://localhost:3002/admin',
-          permanent: false,
-        },
-      );
-    }
-    return redirectsList;
   },
   async rewrites() {
+    const omsBase = (process.env.NEXT_PUBLIC_OMS_URL || (
+      process.env.NODE_ENV === 'development'
+        ? 'http://localhost:3002/admin'
+        : 'https://oms-valleycentia.vercel.app/admin'
+    )).replace(/\/+$/, '');
+    const omsOrigin = omsBase.replace(/\/admin$/, '');
+
     return [
       {
         source: '/api/v1/:path*',
         destination: '/api/:path*',
+      },
+      {
+        source: '/api/webhooks/social/:path*',
+        destination: `${omsOrigin}/api/webhooks/social/:path*`,
+      },
+      {
+        source: '/api/webhooks/courier/:path*',
+        destination: `${omsOrigin}/api/webhooks/courier/:path*`,
       },
     ];
   },
