@@ -33,12 +33,14 @@ export default function AdminUsersPage() {
 
     // Filter controls
     const [searchTerm, setSearchTerm] = useState('');
+    const [roleFilter, setRoleFilter] = useState<'all' | 'customer' | 'admin'>('all');
     const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
     const [dateFrom, setDateFrom] = useState('');
     const [dateTo, setDateTo] = useState('');
     const [hasOrdersFilter, setHasOrdersFilter] = useState<'all' | 'yes' | 'no'>('all');
     const [sortBy, setSortBy] = useState<string>('date');
     const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+    const [syncing, setSyncing] = useState(false);
 
     // Modal state
     const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
@@ -59,7 +61,7 @@ export default function AdminUsersPage() {
     const modalRef = useRef<HTMLDivElement>(null);
 
     // Load registered users via real API endpoint
-    const loadUsers = useCallback(async () => {
+    const loadUsers = useCallback(async (forceSync = false) => {
         setUsersLoading(true);
         setTableError(null);
         try {
@@ -67,6 +69,7 @@ export default function AdminUsersPage() {
                 page: String(userPage),
                 limit: '10',
                 search: searchTerm,
+                role: roleFilter,
                 status: statusFilter,
                 hasOrders: hasOrdersFilter,
                 sortBy: sortBy === 'date' ? 'registered' : sortBy,
@@ -74,6 +77,7 @@ export default function AdminUsersPage() {
             });
             if (dateFrom) params.set('dateFrom', dateFrom);
             if (dateTo) params.set('dateTo', dateTo);
+            if (forceSync) params.set('sync', '1');
 
             const res = await fetch(`/api/admin/users?${params.toString()}`);
             const data = await res.json().catch(() => ({}));
@@ -90,10 +94,10 @@ export default function AdminUsersPage() {
         } finally {
             setUsersLoading(false);
         }
-    }, [userPage, searchTerm, statusFilter, dateFrom, dateTo, hasOrdersFilter, sortBy, sortOrder]);
+    }, [userPage, searchTerm, roleFilter, statusFilter, dateFrom, dateTo, hasOrdersFilter, sortBy, sortOrder]);
 
     // Load guests via real API endpoint
-    const loadGuests = useCallback(async () => {
+    const loadGuests = useCallback(async (forceSync = false) => {
         setGuestsLoading(true);
         setTableError(null);
         try {
@@ -108,6 +112,7 @@ export default function AdminUsersPage() {
             });
             if (dateFrom) params.set('dateFrom', dateFrom);
             if (dateTo) params.set('dateTo', dateTo);
+            if (forceSync) params.set('sync', '1');
 
             const res = await fetch(`/api/admin/guests?${params.toString()}`);
             const data = await res.json().catch(() => ({}));
@@ -126,13 +131,23 @@ export default function AdminUsersPage() {
         }
     }, [guestPage, searchTerm, statusFilter, dateFrom, dateTo, hasOrdersFilter, sortBy, sortOrder]);
 
+    // Keep both Registered Users & Guests counts fresh regardless of active tab
     useEffect(() => {
-        if (activeTab === 'registered') {
-            loadUsers();
-        } else {
-            loadGuests();
+        void loadUsers();
+    }, [loadUsers]);
+
+    useEffect(() => {
+        void loadGuests();
+    }, [loadGuests]);
+
+    const handleForceSync = async () => {
+        setSyncing(true);
+        try {
+            await Promise.all([loadUsers(true), loadGuests(true)]);
+        } finally {
+            setSyncing(false);
         }
-    }, [activeTab, loadUsers, loadGuests]);
+    };
 
     // Open User Modal via real API endpoint
     const handleOpenUserModal = async (id: string, preserveMessage = false) => {
@@ -366,33 +381,58 @@ export default function AdminUsersPage() {
                     </p>
                 </div>
 
-                {/* Tabs */}
-                <div style={{
-                    display: 'flex', background: 'var(--color-bg-secondary)',
-                    border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: 4, gap: 4
-                }}>
+                {/* Tabs + Sync */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <button
-                        onClick={() => { setActiveTab('registered'); setSearchTerm(''); }}
+                        type="button"
+                        onClick={handleForceSync}
+                        disabled={syncing}
+                        title="Sync missing users from Clerk directory and guest checkouts"
                         style={{
-                            padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
-                            background: activeTab === 'registered' ? 'var(--color-accent)' : 'transparent',
-                            color: activeTab === 'registered' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
-                            fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '8px 14px',
+                            borderRadius: 'var(--radius-md)',
+                            border: '1px solid var(--color-border)',
+                            background: 'var(--color-bg-secondary)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: 13,
+                            fontWeight: 600,
+                            cursor: syncing ? 'wait' : 'pointer',
+                            opacity: syncing ? 0.7 : 1,
                         }}
                     >
-                        Registered Users ({userTotal})
+                        <RefreshCw size={14} style={syncing ? { animation: 'spin 1s linear infinite' } : undefined} />
+                        {syncing ? 'Syncing...' : 'Sync Directory'}
                     </button>
-                    <button
-                        onClick={() => { setActiveTab('guests'); setSearchTerm(''); }}
-                        style={{
-                            padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
-                            background: activeTab === 'guests' ? 'var(--color-accent)' : 'transparent',
-                            color: activeTab === 'guests' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
-                            fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
-                        }}
-                    >
-                        Guests ({guestTotal})
-                    </button>
+                    <div style={{
+                        display: 'flex', background: 'var(--color-bg-secondary)',
+                        border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)', padding: 4, gap: 4
+                    }}>
+                        <button
+                            onClick={() => { setActiveTab('registered'); setSearchTerm(''); }}
+                            style={{
+                                padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
+                                background: activeTab === 'registered' ? 'var(--color-accent)' : 'transparent',
+                                color: activeTab === 'registered' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
+                                fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
+                            }}
+                        >
+                            Registered Users ({userTotal})
+                        </button>
+                        <button
+                            onClick={() => { setActiveTab('guests'); setSearchTerm(''); }}
+                            style={{
+                                padding: '8px 18px', borderRadius: 'var(--radius-sm)', border: 'none',
+                                background: activeTab === 'guests' ? 'var(--color-accent)' : 'transparent',
+                                color: activeTab === 'guests' ? 'var(--color-accent-contrast)' : 'var(--color-text-secondary)',
+                                fontWeight: 600, fontSize: 13, cursor: 'pointer', transition: 'all var(--transition-fast)'
+                            }}
+                        >
+                            Guests ({guestTotal})
+                        </button>
+                    </div>
                 </div>
             </div>
 
@@ -417,6 +457,26 @@ export default function AdminUsersPage() {
                         }}
                     />
                 </div>
+
+                {/* Role Filter (Registered Users) */}
+                {activeTab === 'registered' && (
+                    <div>
+                        <select
+                            aria-label="Filter by account role"
+                            value={roleFilter}
+                            onChange={e => { setRoleFilter(e.target.value as 'all' | 'customer' | 'admin'); setUserPage(1); }}
+                            style={{
+                                width: '100%', padding: '9px 12px', background: 'var(--color-bg-tertiary)',
+                                border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
+                                color: 'var(--color-text-primary)', fontSize: 13, outline: 'none'
+                            }}
+                        >
+                            <option value="all">All Roles</option>
+                            <option value="customer">Customers Only</option>
+                            <option value="admin">Admins Only</option>
+                        </select>
+                    </div>
+                )}
 
                 {/* Status Filter */}
                 <div>
@@ -585,9 +645,23 @@ export default function AdminUsersPage() {
                                                     </div>
                                                 )}
                                                 <div>
-                                                    <div style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                                                        {u.full_name}
-                                                        {u.is_anonymized && <span style={{ marginLeft: 6, fontSize: 10, color: '#f59e0b' }}>[Anonymized]</span>}
+                                                    <div style={{ fontWeight: 600, color: 'var(--color-text-primary)', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                                        <span>{u.full_name}</span>
+                                                        {(u.role === 'admin' || u.role === 'superadmin') && (
+                                                            <span style={{
+                                                                fontSize: 10,
+                                                                fontWeight: 700,
+                                                                padding: '1px 6px',
+                                                                borderRadius: 4,
+                                                                background: 'var(--color-badge-gold-bg)',
+                                                                color: 'var(--color-badge-gold-text)',
+                                                                border: '1px solid var(--color-badge-gold-border)',
+                                                                textTransform: 'uppercase',
+                                                            }}>
+                                                                {u.role}
+                                                            </span>
+                                                        )}
+                                                        {u.is_anonymized && <span style={{ fontSize: 10, color: 'var(--color-warning-text)' }}>[Anonymized]</span>}
                                                     </div>
                                                     {u.display_name && <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>@{u.display_name}</div>}
                                                 </div>

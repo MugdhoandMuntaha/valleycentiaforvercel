@@ -30,6 +30,7 @@ import { maskPhoneNumber, normalizePhoneNumber } from '@/lib/phone';
 import { isUserAdmin, hasAdminPermission, AdminPermission } from '@/lib/authUtils';
 import { sanitizeNoSql } from '@/lib/sanitize';
 import { notifyStorefront } from '@/lib/sync';
+import { syncClerkUsersToMongo, syncMissingGuestsFromOrders } from '@/lib/customerSync';
 import { validateHeroSlideMedia } from '@/lib/heroSlideVideoUtils';
 import { validatePromoBannerMedia, isValidBannerLink } from '@/lib/promoBannerUtils';
 
@@ -1961,6 +1962,7 @@ export interface AdminUserRow {
     display_name: string | null;
     email: string;
     phone: string | null;
+    role: string;
     registered_date: string;
     last_login: string | null;
     status: 'active' | 'suspended';
@@ -1973,12 +1975,14 @@ export interface AdminUsersFilter {
     page?: number;
     limit?: number;
     search?: string;
+    role?: 'all' | 'customer' | 'admin';
     status?: 'all' | 'active' | 'suspended';
     dateFrom?: string;
     dateTo?: string;
     hasOrders?: 'all' | 'yes' | 'no';
     sortBy?: 'name' | 'registered' | 'last_login' | 'spend' | 'orders';
     sortOrder?: 'asc' | 'desc';
+    sync?: boolean;
 }
 
 export interface AdminGuestRow {
@@ -2004,6 +2008,7 @@ export interface AdminGuestsFilter {
     hasOrders?: 'all' | 'yes' | 'no';
     sortBy?: 'name' | 'first_seen' | 'last_seen' | 'spend' | 'orders';
     sortOrder?: 'asc' | 'desc';
+    sync?: boolean;
 }
 
 export interface UserProfileDetails {
@@ -2168,14 +2173,18 @@ export async function getAdminUsers(filters: AdminUsersFilter = {}): Promise<{
 }> {
     await connectToDatabase();
     await assertAdminPermission('view_customers');
+    await syncClerkUsersToMongo(Boolean(filters.sync));
 
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(filters.limit) || 10));
 
-    // Base query: all customer accounts (strictly excluding staff/admin)
-    const query: Record<string, unknown> = {
-        role: { $nin: ['admin', 'superadmin'] },
-    };
+    // Filter by role (default: show all registered users including customers & staff)
+    const query: Record<string, unknown> = {};
+    if (filters.role === 'customer') {
+        query.role = { $nin: ['admin', 'superadmin'] };
+    } else if (filters.role === 'admin') {
+        query.role = { $in: ['admin', 'superadmin'] };
+    }
 
     if (filters.status && filters.status !== 'all') {
         query.status = filters.status;
@@ -2263,8 +2272,9 @@ export async function getAdminUsers(filters: AdminUsersFilter = {}): Promise<{
             display_name: u.displayName || null,
             email: u.email || '—',
             phone: maskPhoneNumber(u.phone),
-            registered_date: u.createdAt ? u.createdAt.toISOString() : new Date().toISOString(),
-            last_login: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
+            role: String(u.role || 'customer').toLowerCase(),
+            registered_date: toSafeIsoString(u.createdAt),
+            last_login: u.lastLoginAt ? toSafeIsoString(u.lastLoginAt) : null,
             status: (u.status as 'active' | 'suspended') || 'active',
             is_anonymized: Boolean(u.isAnonymized),
             total_orders: totalOrders,
@@ -2324,6 +2334,7 @@ export async function getAdminGuests(filters: AdminGuestsFilter = {}): Promise<{
 }> {
     await connectToDatabase();
     await assertAdminPermission('view_customers');
+    await syncMissingGuestsFromOrders(Boolean(filters.sync));
 
     const page = Math.max(1, Number(filters.page) || 1);
     const limit = Math.max(1, Math.min(100, Number(filters.limit) || 10));
@@ -2396,8 +2407,8 @@ export async function getAdminGuests(filters: AdminGuestsFilter = {}): Promise<{
         name: g.name || 'Guest User',
         phone: maskPhoneNumber(g.phone),
         email: g.email || null,
-        first_seen: g.firstSeen.toISOString(),
-        last_seen: g.lastSeen.toISOString(),
+        first_seen: toSafeIsoString(g.firstSeen),
+        last_seen: toSafeIsoString(g.lastSeen),
         status: (g.status as 'active' | 'suspended') || 'active',
         order_count: g.orderCount || 0,
         total_spend: g.totalSpend || 0,

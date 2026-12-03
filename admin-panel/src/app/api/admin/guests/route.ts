@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
         const hasOrders = (searchParams.get('hasOrders') as 'all' | 'yes' | 'no') || undefined;
         const sortBy = (searchParams.get('sortBy') as 'name' | 'first_seen' | 'last_seen' | 'spend' | 'orders') || undefined;
         const sortOrder = (searchParams.get('sortOrder') as 'asc' | 'desc') || undefined;
+        const sync = searchParams.get('sync') === '1' || searchParams.get('sync') === 'true';
 
         const result = await getAdminGuests({
             page,
@@ -32,6 +33,7 @@ export async function GET(req: NextRequest) {
             hasOrders,
             sortBy,
             sortOrder,
+            sync,
         });
 
         return NextResponse.json({ success: true, ...result });

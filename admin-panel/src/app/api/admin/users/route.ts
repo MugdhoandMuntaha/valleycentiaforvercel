@@ -15,23 +15,28 @@ export async function GET(req: NextRequest) {
         const page = searchParams.get('page') ? Number(searchParams.get('page')) : 1;
         const limit = searchParams.get('limit') ? Number(searchParams.get('limit')) : 10;
         const search = searchParams.get('search') || undefined;
+        const rawRole = searchParams.get('role');
+        const role = rawRole === 'customer' || rawRole === 'admin' || rawRole === 'all' ? rawRole : undefined;
         const status = (searchParams.get('status') as 'all' | 'active' | 'suspended') || undefined;
         const dateFrom = searchParams.get('dateFrom') || undefined;
         const dateTo = searchParams.get('dateTo') || undefined;
         const hasOrders = (searchParams.get('hasOrders') as 'all' | 'yes' | 'no') || undefined;
         const sortBy = (searchParams.get('sortBy') as 'name' | 'registered' | 'last_login' | 'spend' | 'orders') || undefined;
         const sortOrder = (searchParams.get('sortOrder') as 'asc' | 'desc') || undefined;
+        const sync = searchParams.get('sync') === '1' || searchParams.get('sync') === 'true';
 
         const result = await getAdminUsers({
             page,
             limit,
             search,
+            role,
             status,
             dateFrom,
             dateTo,
             hasOrders,
             sortBy,
             sortOrder,
+            sync,
         });
 
         return NextResponse.json({ success: true, ...result });
