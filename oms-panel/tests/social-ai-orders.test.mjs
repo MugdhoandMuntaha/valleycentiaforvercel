@@ -151,6 +151,34 @@ test('Social Webhook Normalization (Instagram, Messenger, WhatsApp)', async t =>
         assert.equal(waMsgs[0].senderName, 'Karim');
     });
 
+    await t.test('normalizes Meta Dashboard webhook test sample envelopes', () => {
+        const bareSample = {
+            field: 'messages',
+            value: {
+                messaging_product: 'whatsapp',
+                contacts: [{ profile: { name: 'test user name' }, wa_id: '16315551181' }],
+                messages: [
+                    {
+                        from: '16315551181',
+                        id: 'ABGGFlA5Fpa',
+                        timestamp: '1504902988',
+                        type: 'text',
+                        text: { body: 'this is a text message' },
+                    },
+                ],
+            },
+        };
+        const wrappedSample = { sample: bareSample };
+
+        for (const payload of [bareSample, wrappedSample]) {
+            const parsed = parseMetaWebhookPayload(payload);
+            assert.equal(parsed.length, 1);
+            assert.equal(parsed[0].channel, 'whatsapp');
+            assert.equal(parsed[0].externalMessageId, 'ABGGFlA5Fpa');
+            assert.equal(parsed[0].text, 'this is a text message');
+        }
+    });
+
     await t.test('normalizes Twilio WhatsApp payload and rejects non-WhatsApp SMS payloads', () => {
         const waMsg = parseTwilioWhatsAppPayload({
             From: 'whatsapp:+8801911223344',

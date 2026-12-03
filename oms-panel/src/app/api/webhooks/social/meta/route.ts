@@ -55,10 +55,17 @@ export async function POST(req: NextRequest) {
 
         const normalizedMessages = parseMetaWebhookPayload(parsedJson);
         if (normalizedMessages.length === 0) {
+            const topKeys = Object.keys(parsedJson as Record<string, unknown>);
+            console.info('[Social Webhook Meta] Received event with 0 parsable inbound messages. Keys:', topKeys.join(','));
             return NextResponse.json({ ok: true, received: 0, processed: 0, ordersCreated: 0 });
         }
 
         const result = await ingestSocialMessages(normalizedMessages);
+        console.info('[Social Webhook Meta] Ingested messages:', {
+            received: normalizedMessages.length,
+            processed: result.processed,
+            ordersCreated: result.ordersCreated,
+        });
         return NextResponse.json({
             ok: true,
             received: normalizedMessages.length,

@@ -82,16 +82,135 @@ function extractMediaFromMetaAttachments(attachments: unknown): string[] {
     return urls;
 }
 
+function extractWhatsAppChangeMessages(
+    val: {
+        contacts?: Array<{ wa_id?: unknown; profile?: { name?: unknown } }>;
+        messages?: Array<Record<string, unknown>>;
+        message_echoes?: Array<Record<string, unknown>>;
+    } | undefined,
+    defaultRole: 'customer' | 'merchant' = 'customer'
+): NormalizedInboundMessage[] {
+    if (!val) return [];
+    const rawList = Array.isArray(val.messages)
+        ? val.messages
+        : Array.isArray(val.message_echoes)
+          ? val.message_echoes
+          : [];
+    if (rawList.length === 0) return [];
+
+    const contactByWaId = new Map<string, string>();
+    for (const c of val.contacts || []) {
+        const waId = String(c?.wa_id || '').trim();
+        const pName = typeof c?.profile?.name === 'string' ? c.profile.name.trim() : '';
+        if (waId && pName) contactByWaId.set(waId, pName);
+    }
+
+    const out: NormalizedInboundMessage[] = [];
+    for (const msg of rawList) {
+        if (!msg || typeof msg !== 'object') continue;
+        const from = String(msg.from || msg.to || '').trim();
+        const msgId = String(msg.id || '').trim();
+        if (!from || !msgId) continue;
+
+        const msgType = String(msg.type || 'text').toLowerCase();
+        let text = '';
+        const mediaUrls: string[] = [];
+
+        if (msgType === 'text') {
+            const t = (msg.text as { body?: unknown } | undefined)?.body;
+            if (typeof t === 'string') text = t.trim();
+        } else if (msgType === 'image' || msgType === 'document' || msgType === 'video') {
+            const mediaObj = msg[msgType] as { caption?: unknown; id?: unknown; link?: unknown } | undefined;
+            if (typeof mediaObj?.caption === 'string') text = mediaObj.caption.trim();
+            if (typeof mediaObj?.link === 'string') mediaUrls.push(mediaObj.link.trim());
+            else if (mediaObj?.id) mediaUrls.push(`whatsapp-media:${String(mediaObj.id)}`);
+        } else if (msgType === 'button') {
+            const btn = msg.button as { text?: unknown } | undefined;
+            if (typeof btn?.text === 'string') text = btn.text.trim();
+        } else if (msgType === 'interactive') {
+            const inter = msg.interactive as {
+                button_reply?: { title?: unknown };
+                list_reply?: { title?: unknown; description?: unknown };
+            } | undefined;
+            text = String(
+                inter?.button_reply?.title ||
+                inter?.list_reply?.title ||
+                ''
+            ).trim();
+        } else if (msgType === 'order') {
+            const ord = msg.order as {
+                text?: unknown;
+                product_items?: Array<{ product_retailer_id?: unknown; quantity?: unknown }>;
+            } | undefined;
+            const itemsText = (ord?.product_items || [])
+                .map(i => `${i.quantity || 1}x ${i.product_retailer_id || 'item'}`)
+                .join(', ');
+            text = [typeof ord?.text === 'string' ? ord.text.trim() : '', itemsText]
+                .filter(Boolean)
+                .join(' — ');
+        }
+
+        if (!text && mediaUrls.length === 0) continue;
+
+        const normPhone = normalizeBdPhone(from);
+        const senderPhone = isValidBdPhone(normPhone) ? normPhone : from;
+
+        out.push({
+            channel: 'whatsapp',
+            externalMessageId: msgId,
+            threadId: from,
+            senderId: from,
+            senderName: contactByWaId.get(from) || null,
+            senderHandle: null,
+            senderPhone,
+            role: defaultRole,
+            text,
+            mediaUrls,
+            timestamp: parseTimestamp(msg.timestamp),
+        });
+    }
+    return out;
+}
+
 /**
  * Normalizes Meta Graph API webhooks across Instagram DM, Facebook Messenger,
- * and WhatsApp Cloud API into a unified list of inbound chat messages.
+ * WhatsApp Cloud API, and Meta App Dashboard webhook test samples into unified inbound messages.
  */
 export function parseMetaWebhookPayload(payload: unknown): NormalizedInboundMessage[] {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return [];
     }
 
-    const root = payload as { object?: unknown; entry?: unknown[] };
+    const rawRoot = payload as {
+        object?: unknown;
+        entry?: unknown[];
+        sample?: unknown;
+        field?: unknown;
+        value?: unknown;
+    };
+
+    // Unwrap Meta Dashboard "Send to server" sample payloads (`{ sample: { field, value } }` or `{ field, value }`)
+    const unwrappedSample =
+        rawRoot.sample && typeof rawRoot.sample === 'object' && !Array.isArray(rawRoot.sample)
+            ? (rawRoot.sample as { object?: unknown; entry?: unknown[]; field?: unknown; value?: unknown })
+            : rawRoot;
+
+    if (!unwrappedSample.object && unwrappedSample.field && unwrappedSample.value && typeof unwrappedSample.value === 'object') {
+        const val = unwrappedSample.value as Record<string, unknown>;
+        if (String(val.messaging_product || '').toLowerCase() === 'whatsapp' || Array.isArray(val.messages)) {
+            const role = String(unwrappedSample.field || '').toLowerCase() === 'smb_message_echoes' ? 'merchant' : 'customer';
+            return extractWhatsAppChangeMessages(
+                val as {
+                    contacts?: Array<{ wa_id?: unknown; profile?: { name?: unknown } }>;
+                    messages?: Array<Record<string, unknown>>;
+                    message_echoes?: Array<Record<string, unknown>>;
+                },
+                role
+            );
+        }
+    }
+
+    const root = unwrappedSample;
     const objectType = String(root.object || '').toLowerCase();
     const entries = Array.isArray(root.entry) ? root.entry : [];
     const out: NormalizedInboundMessage[] = [];
@@ -101,7 +220,7 @@ export function parseMetaWebhookPayload(payload: unknown): NormalizedInboundMess
 
         for (const rawEntry of entries) {
             if (!rawEntry || typeof rawEntry !== 'object') continue;
-            const entry = rawEntry as { id?: unknown; messaging?: unknown[] };
+            const entry = rawEntry as { id?: unknown; messaging?: unknown[]; changes?: unknown[] };
             const messagingList = Array.isArray(entry.messaging) ? entry.messaging : [];
 
             for (const rawEvent of messagingList) {
@@ -150,6 +269,34 @@ export function parseMetaWebhookPayload(payload: unknown): NormalizedInboundMess
                     timestamp: parseTimestamp(ev.timestamp),
                 });
             }
+
+            // Support Meta Dashboard test change events on Instagram / Page (`changes[].field === 'messages'`)
+            const changes = Array.isArray(entry.changes) ? entry.changes : [];
+            for (const rawChange of changes) {
+                if (!rawChange || typeof rawChange !== 'object') continue;
+                const ch = rawChange as { field?: unknown; value?: Record<string, unknown> };
+                if (String(ch.field || '').toLowerCase() !== 'messages' || !ch.value) continue;
+                const senderObj = (ch.value.sender as { id?: unknown; name?: unknown; username?: unknown } | undefined) || {};
+                const messageObj = (ch.value.message as { mid?: unknown; text?: unknown; is_echo?: unknown; attachments?: unknown } | undefined) || {};
+                if (messageObj.is_echo) continue;
+                const senderId = String(senderObj.id || '').trim();
+                const text = typeof messageObj.text === 'string' ? messageObj.text.trim() : '';
+                const mediaUrls = extractMediaFromMetaAttachments(messageObj.attachments);
+                if (!senderId || (!text && mediaUrls.length === 0)) continue;
+                out.push({
+                    channel,
+                    externalMessageId: String(messageObj.mid || `${channel}_${senderId}_${ch.value.timestamp || Date.now()}`),
+                    threadId: senderId,
+                    senderId,
+                    senderName: typeof senderObj.name === 'string' ? senderObj.name.trim() || null : null,
+                    senderHandle: typeof senderObj.username === 'string' ? senderObj.username.trim() || null : null,
+                    senderPhone: null,
+                    role: 'customer',
+                    text,
+                    mediaUrls,
+                    timestamp: parseTimestamp(ch.value.timestamp),
+                });
+            }
         }
         return out;
     }
@@ -162,84 +309,14 @@ export function parseMetaWebhookPayload(payload: unknown): NormalizedInboundMess
 
             for (const rawChange of changes) {
                 if (!rawChange || typeof rawChange !== 'object') continue;
-                const val = (rawChange as { value?: unknown }).value as
-                    | {
-                          contacts?: Array<{ wa_id?: unknown; profile?: { name?: unknown } }>;
-                          messages?: Array<Record<string, unknown>>;
-                      }
-                    | undefined;
-                if (!val || !Array.isArray(val.messages)) continue;
-
-                const contactByWaId = new Map<string, string>();
-                for (const c of val.contacts || []) {
-                    const waId = String(c?.wa_id || '').trim();
-                    const pName = typeof c?.profile?.name === 'string' ? c.profile.name.trim() : '';
-                    if (waId && pName) contactByWaId.set(waId, pName);
-                }
-
-                for (const msg of val.messages) {
-                    if (!msg || typeof msg !== 'object') continue;
-                    const from = String(msg.from || '').trim();
-                    const msgId = String(msg.id || '').trim();
-                    if (!from || !msgId) continue;
-
-                    const msgType = String(msg.type || 'text').toLowerCase();
-                    let text = '';
-                    const mediaUrls: string[] = [];
-
-                    if (msgType === 'text') {
-                        const t = (msg.text as { body?: unknown } | undefined)?.body;
-                        if (typeof t === 'string') text = t.trim();
-                    } else if (msgType === 'image' || msgType === 'document' || msgType === 'video') {
-                        const mediaObj = msg[msgType] as { caption?: unknown; id?: unknown; link?: unknown } | undefined;
-                        if (typeof mediaObj?.caption === 'string') text = mediaObj.caption.trim();
-                        if (typeof mediaObj?.link === 'string') mediaUrls.push(mediaObj.link.trim());
-                        else if (mediaObj?.id) mediaUrls.push(`whatsapp-media:${String(mediaObj.id)}`);
-                    } else if (msgType === 'button') {
-                        const btn = msg.button as { text?: unknown } | undefined;
-                        if (typeof btn?.text === 'string') text = btn.text.trim();
-                    } else if (msgType === 'interactive') {
-                        const inter = msg.interactive as {
-                            button_reply?: { title?: unknown };
-                            list_reply?: { title?: unknown; description?: unknown };
-                        } | undefined;
-                        text = String(
-                            inter?.button_reply?.title ||
-                            inter?.list_reply?.title ||
-                            ''
-                        ).trim();
-                    } else if (msgType === 'order') {
-                        const ord = msg.order as {
-                            text?: unknown;
-                            product_items?: Array<{ product_retailer_id?: unknown; quantity?: unknown }>;
-                        } | undefined;
-                        const itemsText = (ord?.product_items || [])
-                            .map(i => `${i.quantity || 1}x ${i.product_retailer_id || 'item'}`)
-                            .join(', ');
-                        text = [typeof ord?.text === 'string' ? ord.text.trim() : '', itemsText]
-                            .filter(Boolean)
-                            .join(' — ');
-                    }
-
-                    if (!text && mediaUrls.length === 0) continue;
-
-                    const normPhone = normalizeBdPhone(from);
-                    const senderPhone = isValidBdPhone(normPhone) ? normPhone : from;
-
-                    out.push({
-                        channel: 'whatsapp',
-                        externalMessageId: msgId,
-                        threadId: from,
-                        senderId: from,
-                        senderName: contactByWaId.get(from) || null,
-                        senderHandle: null,
-                        senderPhone,
-                        role: 'customer',
-                        text,
-                        mediaUrls,
-                        timestamp: parseTimestamp(msg.timestamp),
-                    });
-                }
+                const ch = rawChange as { field?: unknown; value?: unknown };
+                const role = String(ch.field || '').toLowerCase() === 'smb_message_echoes' ? 'merchant' : 'customer';
+                const val = ch.value as {
+                    contacts?: Array<{ wa_id?: unknown; profile?: { name?: unknown } }>;
+                    messages?: Array<Record<string, unknown>>;
+                    message_echoes?: Array<Record<string, unknown>>;
+                } | undefined;
+                out.push(...extractWhatsAppChangeMessages(val, role));
             }
         }
         return out;
