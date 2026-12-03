@@ -55,8 +55,25 @@ export async function POST(req: NextRequest) {
 
         const normalizedMessages = parseMetaWebhookPayload(parsedJson);
         if (normalizedMessages.length === 0) {
-            const topKeys = Object.keys(parsedJson as Record<string, unknown>);
-            console.info('[Social Webhook Meta] Received event with 0 parsable inbound messages. Keys:', topKeys.join(','));
+            const rootObj = parsedJson as {
+                object?: unknown;
+                entry?: Array<{ changes?: Array<{ field?: unknown; value?: Record<string, unknown> }>; messaging?: unknown[] }>;
+            };
+            const firstEntry = Array.isArray(rootObj.entry) ? rootObj.entry[0] : undefined;
+            const changeSummary = Array.isArray(firstEntry?.changes)
+                ? firstEntry.changes.map(c => ({
+                      field: c?.field,
+                      valueKeys: c?.value && typeof c.value === 'object' ? Object.keys(c.value) : [],
+                      messageTypes: Array.isArray(c?.value?.messages)
+                          ? (c.value.messages as Array<{ type?: unknown }>).map(m => m?.type)
+                          : [],
+                  }))
+                : [];
+            console.info('[Social Webhook Meta] 0 parsable messages:', JSON.stringify({
+                object: rootObj.object,
+                hasMessaging: Array.isArray(firstEntry?.messaging) ? firstEntry.messaging.length : 0,
+                changes: changeSummary,
+            }));
             return NextResponse.json({ ok: true, received: 0, processed: 0, ordersCreated: 0 });
         }
 

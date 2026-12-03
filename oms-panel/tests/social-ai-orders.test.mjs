@@ -177,6 +177,21 @@ test('Social Webhook Normalization (Instagram, Messenger, WhatsApp)', async t =>
             assert.equal(parsed[0].externalMessageId, 'ABGGFlA5Fpa');
             assert.equal(parsed[0].text, 'this is a text message');
         }
+
+        const audioParsed = parseMetaWebhookPayload({
+            object: 'whatsapp_business_account',
+            entry: [{
+                changes: [{
+                    field: 'messages',
+                    value: {
+                        messaging_product: 'whatsapp',
+                        messages: [{ from: '8801712345678', id: 'wamid.aud.1', timestamp: '1730000000', type: 'audio', audio: { id: 'aud_99' } }],
+                    },
+                }],
+            }],
+        });
+        assert.equal(audioParsed.length, 1);
+        assert.equal(audioParsed[0].mediaUrls[0], 'whatsapp-media:aud_99');
     });
 
     await t.test('normalizes Twilio WhatsApp payload and rejects non-WhatsApp SMS payloads', () => {

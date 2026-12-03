@@ -119,11 +119,29 @@ function extractWhatsAppChangeMessages(
         if (msgType === 'text') {
             const t = (msg.text as { body?: unknown } | undefined)?.body;
             if (typeof t === 'string') text = t.trim();
-        } else if (msgType === 'image' || msgType === 'document' || msgType === 'video') {
+        } else if (msgType === 'image' || msgType === 'document' || msgType === 'video' || msgType === 'audio' || msgType === 'voice' || msgType === 'sticker') {
             const mediaObj = msg[msgType] as { caption?: unknown; id?: unknown; link?: unknown } | undefined;
             if (typeof mediaObj?.caption === 'string') text = mediaObj.caption.trim();
             if (typeof mediaObj?.link === 'string') mediaUrls.push(mediaObj.link.trim());
             else if (mediaObj?.id) mediaUrls.push(`whatsapp-media:${String(mediaObj.id)}`);
+            if (!text && mediaUrls.length === 0) {
+                text = `[WhatsApp ${msgType} message]`;
+            }
+        } else if (msgType === 'location') {
+            const loc = msg.location as { name?: unknown; address?: unknown; latitude?: unknown; longitude?: unknown } | undefined;
+            const parts = [loc?.name, loc?.address].filter(v => typeof v === 'string' && v.trim());
+            text = parts.length > 0
+                ? `[Location: ${parts.join(', ')}]`
+                : loc?.latitude != null && loc?.longitude != null
+                  ? `[Location: ${String(loc.latitude)}, ${String(loc.longitude)}]`
+                  : '[Location shared]';
+        } else if (msgType === 'contacts') {
+            text = '[Shared contact card]';
+        } else if (msgType === 'reaction') {
+            const react = msg.reaction as { emoji?: unknown } | undefined;
+            if (typeof react?.emoji === 'string' && react.emoji.trim()) {
+                text = `[Reaction: ${react.emoji.trim()}]`;
+            }
         } else if (msgType === 'button') {
             const btn = msg.button as { text?: unknown } | undefined;
             if (typeof btn?.text === 'string') text = btn.text.trim();
@@ -148,6 +166,8 @@ function extractWhatsAppChangeMessages(
             text = [typeof ord?.text === 'string' ? ord.text.trim() : '', itemsText]
                 .filter(Boolean)
                 .join(' — ');
+        } else if (typeof (msg.text as { body?: unknown } | undefined)?.body === 'string') {
+            text = String((msg.text as { body: string }).body).trim();
         }
 
         if (!text && mediaUrls.length === 0) continue;
@@ -301,7 +321,7 @@ export function parseMetaWebhookPayload(payload: unknown): NormalizedInboundMess
         return out;
     }
 
-    if (objectType === 'whatsapp_business_account') {
+    if (objectType === 'whatsapp_business_account' || entries.length > 0) {
         for (const rawEntry of entries) {
             if (!rawEntry || typeof rawEntry !== 'object') continue;
             const entry = rawEntry as { changes?: unknown[] };
